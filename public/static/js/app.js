@@ -111,7 +111,31 @@ class TemplateTransformer {
       'application/pdf', // .pdf
       'text/plain' // .txt
     ];
-    return allowedTypes.includes(file.type);
+    
+    const isValid = allowedTypes.includes(file.type);
+    
+    if (!isValid) {
+      // Provide helpful error message based on file type
+      const fileName = file.name;
+      const extension = fileName.toLowerCase().substring(fileName.lastIndexOf('.'));
+      
+      let message = `Unsupported file type: ${file.type || 'unknown'}`;
+      
+      if (extension === '.doc') {
+        message += '\n\nPlease save your document as .docx format (newer Word format) and try again.';
+      } else if (extension === '.rtf') {
+        message += '\n\nPlease copy the text from your RTF document and use the "Paste Text" option instead.';
+      } else if (extension === '.odt') {
+        message += '\n\nPlease save your document as .docx format or copy the text and use "Paste Text" option.';
+      } else {
+        message += '\n\nSupported formats: .docx (Word), .pdf, .txt\nOr use "Paste Text" to paste your content directly.';
+      }
+      
+      this.showError(message);
+      return false;
+    }
+    
+    return true;
   }
 
   displayFileInfo(file) {
@@ -158,7 +182,7 @@ class TemplateTransformer {
       } else if (tabType === 'google') {
         const googleUrl = document.getElementById('google-doc-url')?.value?.trim();
         if (!googleUrl) {
-          throw new Error('Please provide a Google Docs URL');
+          throw new Error('Please provide a Google Docs URL or use the "Paste Text" option to paste your document content directly');
         }
         documentData = await this.processGoogleDoc(googleUrl);
       } else {
@@ -206,10 +230,9 @@ class TemplateTransformer {
   }
 
   async processGoogleDoc(url) {
-    // Extract document ID from Google Docs URL
-    const docIdMatch = url.match(/\/document\/d\/([a-zA-Z0-9-_]+)/);
-    if (!docIdMatch) {
-      throw new Error('Invalid Google Docs URL');
+    // Validate URL format
+    if (!url || !url.includes('docs.google.com')) {
+      throw new Error('Please provide a valid Google Docs URL');
     }
 
     const response = await fetch('/api/google-doc', {
@@ -217,10 +240,18 @@ class TemplateTransformer {
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ documentId: docIdMatch[1] })
+      body: JSON.stringify({ url: url })
     });
 
-    return await response.json();
+    const result = await response.json();
+    
+    if (!result.success && result.instructions) {
+      // Show helpful instructions for Google Docs access
+      const instructionText = result.instructions.join('\n• ');
+      throw new Error(`${result.error}\n\nTo fix this:\n• ${instructionText}\n\n${result.alternative}`);
+    }
+    
+    return result;
   }
 
   showEditor() {
@@ -511,8 +542,18 @@ class TemplateTransformer {
   }
 
   async authenticateGoogle() {
-    // Placeholder for Google OAuth implementation
-    this.showInfo('Google Docs integration will be available in the next version');
+    // Show instructions for Google Docs access
+    this.showInfo(`Google Docs Integration Instructions:
+
+1. Make your document publicly accessible:
+   • Open your Google Doc
+   • Click "Share" button
+   • Change to "Anyone with the link can view"
+   • Copy the document URL
+
+2. Paste the URL in the field below and click "Process Document"
+
+Alternatively: Copy your document text and use the "Paste Text" option for immediate processing.`);
   }
 
   showError(message) {
@@ -540,8 +581,10 @@ class TemplateTransformer {
       color: white;
       font-weight: 600;
       z-index: 1000;
-      max-width: 300px;
+      max-width: 400px;
       animation: slideIn 0.3s ease;
+      white-space: pre-line;
+      line-height: 1.4;
     `;
 
     switch (type) {
@@ -560,7 +603,8 @@ class TemplateTransformer {
     notification.textContent = message;
     document.body.appendChild(notification);
 
-    // Auto remove after 5 seconds
+    // Auto remove after 8 seconds for longer messages
+    const timeout = message.length > 100 ? 8000 : 5000;
     setTimeout(() => {
       if (notification.parentNode) {
         notification.style.animation = 'slideOut 0.3s ease';
@@ -568,7 +612,19 @@ class TemplateTransformer {
           notification.remove();
         }, 300);
       }
-    }, 5000);
+    }, timeout);
+    
+    // Allow clicking to dismiss
+    notification.addEventListener('click', () => {
+      if (notification.parentNode) {
+        notification.style.animation = 'slideOut 0.3s ease';
+        setTimeout(() => {
+          notification.remove();
+        }, 300);
+      }
+    });
+    notification.style.cursor = 'pointer';
+    notification.title = 'Click to dismiss';
   }
 }
 
