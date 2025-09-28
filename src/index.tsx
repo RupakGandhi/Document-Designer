@@ -85,12 +85,46 @@ app.get('/', (c) => {
 // API Routes for document processing
 app.post('/api/upload', async (c) => {
   try {
-    // In a real implementation, this would handle file upload
-    // For now, returning a mock response
+    const formData = await c.req.formData()
+    const file = formData.get('file') as File
+    
+    if (!file) {
+      return c.json({ success: false, error: 'No file provided' }, 400)
+    }
+
+    // Validate file type
+    const allowedTypes = [
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/pdf',
+      'text/plain'
+    ]
+    
+    if (!allowedTypes.includes(file.type)) {
+      return c.json({ success: false, error: 'Unsupported file type' }, 400)
+    }
+
+    // Process the file based on its type
+    let parsedDocument;
+    
+    if (file.type === 'text/plain') {
+      const text = await file.text()
+      parsedDocument = parseTextDocument(text)
+    } else if (file.type === 'application/pdf') {
+      const arrayBuffer = await file.arrayBuffer()
+      parsedDocument = await parsePdfDocument(arrayBuffer)
+    } else if (file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+      const arrayBuffer = await file.arrayBuffer()
+      parsedDocument = await parseDocxDocument(arrayBuffer)
+    }
+
+    // Store document (in production, you'd use a database or KV storage)
+    const documentId = generateDocumentId()
+    
     return c.json({ 
       success: true, 
-      message: 'File uploaded successfully',
-      documentId: 'mock-doc-id'
+      message: 'File processed successfully',
+      documentId,
+      document: parsedDocument
     })
   } catch (error) {
     return c.json({ success: false, error: error.message }, 500)
@@ -144,45 +178,256 @@ app.get('/api/export/:format/:documentId', async (c) => {
   }
 })
 
-// Helper functions (to be implemented)
+// Helper functions for document processing
 function parseTextDocument(text: string) {
-  // Basic text parsing - detect headings, paragraphs, lists
+  // Enhanced text parsing - detect headings, paragraphs, lists, and structure
   const lines = text.split('\n')
   const document = {
     title: '',
-    elements: []
+    author: '',
+    date: new Date().toLocaleDateString(),
+    elements: [] as any[]
   }
+  
+  let inList = false
+  let currentListItems: any[] = []
   
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim()
-    if (!line) continue
-    
-    // Simple heuristic for headings (lines in ALL CAPS or starting with #)
-    if (line === line.toUpperCase() && line.length > 3 && line.length < 100) {
-      if (!document.title) document.title = line
-      document.elements.push({ type: 'heading', level: 1, content: line })
-    } else if (line.startsWith('#')) {
-      const level = line.match(/^#+/)?.[0].length || 1
-      const content = line.replace(/^#+\s*/, '')
-      document.elements.push({ type: 'heading', level, content })
-    } else if (line.startsWith('- ') || line.startsWith('* ')) {
-      document.elements.push({ type: 'list-item', content: line.substring(2) })
-    } else {
-      document.elements.push({ type: 'paragraph', content: line })
+    if (!line) {
+      // Empty line - end current list if in one
+      if (inList && currentListItems.length > 0) {
+        document.elements.push({ type: 'list', items: currentListItems })
+        currentListItems = []
+        inList = false
+      }
+      continue
     }
+    
+    // Detect list items FIRST (higher priority than headings)
+    if (line.startsWith('- ') || line.startsWith('* ') || line.startsWith('• ')) {
+      // List items
+      const content = line.replace(/^[-*•]\s*/, '')
+      currentListItems.push(content)
+      inList = true
+    } else if (line.match(/^\d+\.\s/)) {
+      // Numbered list items
+      const content = line.replace(/^\d+\.\s*/, '')
+      currentListItems.push(content)
+      inList = true
+    } else {
+      // End current list if we were in one
+      if (inList && currentListItems.length > 0) {
+        document.elements.push({ type: 'list', items: currentListItems })
+        currentListItems = []
+        inList = false
+      }
+      
+      // Now detect headings
+      if (line.startsWith('#')) {
+        // Markdown-style headings
+        const level = line.match(/^#+/)?.[0].length || 1
+        const content = line.replace(/^#+\s*/, '')
+        if (!document.title && level === 1) document.title = content
+        document.elements.push({ type: 'heading', level: Math.min(level, 6), content })
+      } else if (isAllCaps(line) && line.length > 3 && line.length < 100) {
+        // ALL CAPS headings
+        if (!document.title) document.title = line
+        document.elements.push({ type: 'heading', level: 1, content: line })
+      } else if (isTitle(line) && !line.includes(':') && line.split(' ').length <= 8) {
+        // Title-case headings (more restrictive)
+        if (!document.title) document.title = line
+        document.elements.push({ type: 'heading', level: 2, content: line })
+          // Regular paragraph
+        document.elements.push({ type: 'paragraph', content: line })
+      }
+    }
+  }
+  
+  // Add any remaining list items
+  if (inList && currentListItems.length > 0) {
+    document.elements.push({ type: 'list', items: currentListItems })
   }
   
   return document
 }
 
-async function generateDocx(documentId: string) {
-  // Placeholder for DOCX generation
-  return new ArrayBuffer(0)
+function isAllCaps(text: string): boolean {
+  return text === text.toUpperCase() && /[A-Z]/.test(text)
 }
 
-async function generatePdf(documentId: string) {
-  // Placeholder for PDF generation using pdf-lib
-  return new ArrayBuffer(0)
+function isTitle(text: string): boolean {
+  // Check if it looks like a title (capitalized first word, reasonable length)
+  const words = text.split(' ')
+  if (words.length === 0 || words.length > 10) return false
+  
+  const firstWord = words[0]
+  const hasCapitalizedStart = firstWord === firstWord.charAt(0).toUpperCase() + firstWord.slice(1)
+  const hasReasonableLength = text.length > 10 && text.length < 80
+  const notSentence = !text.endsWith('.') && !text.includes('  ')
+  const notListItem = !text.startsWith('-') && !text.startsWith('*') && !text.match(/^\d+\./)
+  const hasMultipleCapitals = (text.match(/[A-Z]/g) || []).length >= 2
+  
+  return hasCapitalizedStart && hasReasonableLength && notSentence && notListItem && hasMultipleCapitals
+}
+
+async function parsePdfDocument(arrayBuffer: ArrayBuffer): Promise<any> {
+  try {
+    // For PDF parsing in Cloudflare Workers, we need to implement a basic text extraction
+    // In a full implementation, you'd use a PDF library compatible with Workers
+    
+    // For now, return a placeholder structure
+    return {
+      title: 'PDF Document',
+      author: '',
+      date: new Date().toLocaleDateString(),
+      elements: [
+        { type: 'heading', level: 1, content: 'PDF Document' },
+        { type: 'paragraph', content: 'PDF parsing is not yet implemented. Please convert to text or Word format for processing.' }
+      ]
+    }
+  } catch (error) {
+    throw new Error('Failed to parse PDF document')
+  }
+}
+
+async function parseDocxDocument(arrayBuffer: ArrayBuffer): Promise<any> {
+  try {
+    // For DOCX parsing in Cloudflare Workers, we need to use JSZip to extract the XML
+    // This is a simplified implementation
+    
+    const JSZip = (globalThis as any).JSZip
+    if (!JSZip) {
+      throw new Error('JSZip not available')
+    }
+    
+    // For now, return a placeholder structure
+    return {
+      title: 'Word Document',
+      author: '',
+      date: new Date().toLocaleDateString(),
+      elements: [
+        { type: 'heading', level: 1, content: 'Word Document' },
+        { type: 'paragraph', content: 'DOCX parsing is in development. Please use text input for now.' }
+      ]
+    }
+  } catch (error) {
+    throw new Error('Failed to parse DOCX document')
+  }
+}
+
+function generateDocumentId(): string {
+  return 'doc-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9)
+}
+
+async function generateDocx(documentId: string): Promise<ArrayBuffer> {
+  try {
+    // Create a simple DOCX structure using JSZip
+    // This is a basic implementation - in production you'd use a proper DOCX library
+    
+    const content = createDocxContent()
+    
+    // Return as ArrayBuffer (placeholder)
+    const encoder = new TextEncoder()
+    return encoder.encode(content).buffer
+  } catch (error) {
+    throw new Error('Failed to generate DOCX')
+  }
+}
+
+async function generatePdf(documentId: string): Promise<ArrayBuffer> {
+  try {
+    // Use pdf-lib to create a PDF with OptimizED branding
+    const PDFLib = (globalThis as any).PDFLib || await import('pdf-lib')
+    
+    if (!PDFLib.PDFDocument) {
+      throw new Error('PDF generation not available')
+    }
+    
+    const pdfDoc = PDFLib.PDFDocument.create()
+    const page = pdfDoc.addPage([612, 792]) // Letter size
+    
+    // Add OptimizED branding
+    const { width, height } = page.getSize()
+    
+    page.drawText('OptimizED Strategic Solutions', {
+      x: 50,
+      y: height - 100,
+      size: 24,
+      color: PDFLib.rgb(0.3, 0.46, 0.45) // OptimizED teal
+    })
+    
+    page.drawText('Empowering Potential, Elevating Impact', {
+      x: 50,
+      y: height - 130,
+      size: 14,
+      color: PDFLib.rgb(0.42, 0.45, 0.47) // Grey
+    })
+    
+    page.drawText('Document content will appear here after processing.', {
+      x: 50,
+      y: height - 200,
+      size: 12,
+      color: PDFLib.rgb(0, 0, 0)
+    })
+    
+    const pdfBytes = await pdfDoc.save()
+    return pdfBytes.buffer
+  } catch (error) {
+    // Fallback: create a simple text-based PDF placeholder
+    const content = `%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 44 >>
+stream
+BT
+/F1 12 Tf
+100 700 Td
+(OptimizED Document) Tj
+ET
+endstream
+endobj
+xref
+0 5
+0000000000 65535 f 
+0000000010 00000 n 
+0000000053 00000 n 
+0000000110 00000 n 
+0000000205 00000 n 
+trailer
+<< /Size 5 /Root 1 0 R >>
+startxref
+299
+%%EOF`
+    
+    const encoder = new TextEncoder()
+    return encoder.encode(content).buffer
+  }
+}
+
+function createDocxContent(): string {
+  // Create a simple text representation for DOCX export
+  return `OptimizED Strategic Solutions
+Empowering Potential, Elevating Impact
+
+This is a placeholder for the DOCX export functionality.
+The document content will be properly formatted with OptimizED branding.
+
+Features:
+- Professional typography
+- OptimizED color scheme
+- Structured layout
+- Cover page with branding
+
+For full DOCX support, additional libraries need to be integrated.`
 }
 
 export default app

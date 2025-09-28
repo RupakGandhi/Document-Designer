@@ -266,43 +266,121 @@ class TemplateTransformer {
   generateStyledHTML(document) {
     let html = '<div class="document-preview">';
     
-    // Add cover page elements
+    // Add cover page elements with enhanced styling
     html += `
-      <div class="cover-page" style="text-align: center; page-break-after: always; margin-bottom: 2rem;">
-        <img src="/assets/logo.png" alt="OptimizED Strategic Solutions" style="height: 120px; margin: 2rem 0;" />
-        <h1 style="font-family: 'Playfair Display', serif; color: #4D7673; font-size: 3rem; margin: 1rem 0;">
-          ${document.title || 'OptimizED Document'}
+      <div class="cover-page" style="text-align: center; page-break-after: always; margin-bottom: 3rem; padding: 2rem; background: linear-gradient(135deg, #f8f9fa 0%, #ffffff 100%);">
+        <img src="/assets/logo.png" alt="OptimizED Strategic Solutions" style="height: 120px; margin: 2rem 0; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.1));" />
+        <h1 style="font-family: 'Playfair Display', serif; color: #4D7673; font-size: 3rem; font-weight: 700; margin: 1rem 0; text-shadow: 0 2px 4px rgba(0,0,0,0.05);">
+          ${document.title || 'Professional Document'}
         </h1>
-        <div style="background: url('/assets/tagline-bg.jpg') center/cover; padding: 3rem; margin: 2rem 0; border-radius: 12px;">
-          <h2 style="font-family: 'Playfair Display', serif; color: #4D7673; font-size: 2rem; margin: 0; text-shadow: 0 2px 4px rgba(255,255,255,0.8);">
+        <div style="background: linear-gradient(135deg, rgba(77, 118, 115, 0.1) 0%, rgba(193, 167, 110, 0.1) 100%); padding: 3rem; margin: 2rem 0; border-radius: 16px; border: 2px solid rgba(77, 118, 115, 0.1);">
+          <h2 style="font-family: 'Playfair Display', serif; color: #4D7673; font-size: 2.5rem; font-weight: 600; margin: 0; text-shadow: 0 2px 4px rgba(255,255,255,0.9);">
             Empowering Potential, Elevating Impact
           </h2>
         </div>
-        <p style="color: #6C757D; font-size: 1.2rem; margin-top: 2rem;">
-          OptimizED Strategic Solutions
-        </p>
+        <div style="margin-top: 2rem; padding: 1rem; border-top: 3px solid #C1A76E;">
+          <p style="color: #4D7673; font-size: 1.4rem; font-weight: 600; margin: 0;">
+            OptimizED Strategic Solutions
+          </p>
+          ${document.author ? `<p style="color: #6C757D; font-size: 1rem; margin: 0.5rem 0;">Author: ${document.author}</p>` : ''}
+          <p style="color: #6C757D; font-size: 1rem; margin: 0.5rem 0;">
+            ${document.date || new Date().toLocaleDateString()}
+          </p>
+        </div>
       </div>
     `;
 
-    // Process document elements
+    // Process document elements with enhanced formatting
     if (document.elements) {
-      document.elements.forEach(element => {
+      let listOpen = false;
+      
+      document.elements.forEach((element, index) => {
         switch (element.type) {
           case 'heading':
+            // Close any open list
+            if (listOpen) {
+              html += '</ul>';
+              listOpen = false;
+            }
+            
             const level = Math.min(element.level || 1, 6);
-            html += `<h${level}>${element.content}</h${level}>`;
+            const headingId = `heading-${index}`;
+            let headingStyle = '';
+            
+            if (level === 1) {
+              headingStyle = 'font-size: 2.5rem; color: #4D7673; border-bottom: 3px solid #C1A76E; padding-bottom: 0.5rem; margin: 2.5rem 0 1.5rem 0;';
+            } else if (level === 2) {
+              headingStyle = 'font-size: 2rem; color: #4D7673; margin: 2rem 0 1rem 0;';
+            } else {
+              headingStyle = 'font-size: 1.5rem; color: #2C3E50; margin: 1.5rem 0 0.75rem 0;';
+            }
+            
+            html += `<h${level} id="${headingId}" style="font-family: 'Playfair Display', serif; font-weight: ${level <= 2 ? '700' : '600'}; ${headingStyle}">${element.content}</h${level}>`;
             break;
+            
           case 'paragraph':
-            html += `<p>${element.content}</p>`;
+            // Close any open list
+            if (listOpen) {
+              html += '</ul>';
+              listOpen = false;
+            }
+            
+            html += `<p style="margin: 1.2rem 0; line-height: 1.8; text-align: justify; color: #2C3E50; font-size: 1.1rem;">${element.content}</p>`;
             break;
+            
+          case 'list':
+            // Close any open list first
+            if (listOpen) {
+              html += '</ul>';
+            }
+            
+            html += '<ul style="margin: 1.2rem 0; padding-left: 2rem; color: #2C3E50;">';
+            element.items.forEach(item => {
+              html += `<li style="margin: 0.75rem 0; line-height: 1.6; font-size: 1.1rem; list-style-type: none; position: relative;">
+                <span style="position: absolute; left: -1.5rem; color: #4D7673; font-weight: bold;">•</span>
+                ${item}
+              </li>`;
+            });
+            html += '</ul>';
+            listOpen = false;
+            break;
+            
           case 'list-item':
-            html += `<li>${element.content}</li>`;
+            if (!listOpen) {
+              html += '<ul style="margin: 1.2rem 0; padding-left: 2rem; color: #2C3E50;">';
+              listOpen = true;
+            }
+            html += `<li style="margin: 0.75rem 0; line-height: 1.6; font-size: 1.1rem; list-style-type: none; position: relative;">
+              <span style="position: absolute; left: -1.5rem; color: #4D7673; font-weight: bold;">•</span>
+              ${element.content}
+            </li>`;
             break;
+            
           default:
-            html += `<p>${element.content}</p>`;
+            // Close any open list
+            if (listOpen) {
+              html += '</ul>';
+              listOpen = false;
+            }
+            html += `<p style="margin: 1.2rem 0; line-height: 1.8; color: #2C3E50; font-size: 1.1rem;">${element.content}</p>`;
         }
       });
+      
+      // Close any remaining open list
+      if (listOpen) {
+        html += '</ul>';
+      }
     }
+
+    // Add footer with branding
+    html += `
+      <div style="margin-top: 3rem; padding: 2rem 0; border-top: 2px solid #C1A76E; text-align: center;">
+        <img src="/assets/logo.png" alt="OptimizED" style="height: 40px; opacity: 0.7; margin-bottom: 1rem;" />
+        <p style="color: #6C757D; font-size: 0.9rem; margin: 0; font-style: italic;">
+          Empowering Potential, Elevating Impact | OptimizED Strategic Solutions
+        </p>
+      </div>
+    `;
 
     html += '</div>';
     return html;
