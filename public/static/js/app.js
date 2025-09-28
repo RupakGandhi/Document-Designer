@@ -277,24 +277,35 @@ class TemplateTransformer {
     this.hasUnsavedChanges = true;
   }
 
-  renderDocument(document) {
-    const editor = document.getElementById('document-editor');
-    const outline = document.getElementById('outline-content');
-    
-    if (!editor || !document) return;
+  renderDocument(documentData) {
+    try {
+      const editor = document.getElementById('document-editor');
+      const outline = document.getElementById('outline-content');
+      
+      if (!editor) {
+        throw new Error('Document editor not found');
+      }
+      
+      if (!documentData) {
+        throw new Error('No document data provided');
+      }
 
-    // Generate HTML content with OptimizED styling
-    let html = this.generateStyledHTML(document);
-    editor.innerHTML = html;
+      // Generate HTML content with OptimizED styling
+      let html = this.generateStyledHTML(documentData);
+      editor.innerHTML = html;
 
-    // Generate outline
-    if (outline) {
-      const outlineHTML = this.generateOutline(document);
-      outline.innerHTML = outlineHTML;
+      // Generate outline
+      if (outline) {
+        const outlineHTML = this.generateOutline(documentData);
+        outline.innerHTML = outlineHTML;
+      }
+    } catch (error) {
+      console.error('Error rendering document:', error);
+      this.showError('Failed to render document: ' + error.message);
     }
   }
 
-  generateStyledHTML(document) {
+  generateStyledHTML(documentData) {
     let html = '<div class="document-preview">';
     
     // Add cover page elements with enhanced styling
@@ -302,7 +313,7 @@ class TemplateTransformer {
       <div class="cover-page" style="text-align: center; page-break-after: always; margin-bottom: 3rem; padding: 2rem; background: linear-gradient(135deg, #f8f9fa 0%, #ffffff 100%);">
         <img src="/assets/logo.png" alt="OptimizED Strategic Solutions" style="height: 120px; margin: 2rem 0; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.1));" />
         <h1 style="font-family: 'Playfair Display', serif; color: #4D7673; font-size: 3rem; font-weight: 700; margin: 1rem 0; text-shadow: 0 2px 4px rgba(0,0,0,0.05);">
-          ${document.title || 'Professional Document'}
+          ${documentData.title || 'Professional Document'}
         </h1>
         <div style="background: linear-gradient(135deg, rgba(77, 118, 115, 0.1) 0%, rgba(193, 167, 110, 0.1) 100%); padding: 3rem; margin: 2rem 0; border-radius: 16px; border: 2px solid rgba(77, 118, 115, 0.1);">
           <h2 style="font-family: 'Playfair Display', serif; color: #4D7673; font-size: 2.5rem; font-weight: 600; margin: 0; text-shadow: 0 2px 4px rgba(255,255,255,0.9);">
@@ -313,19 +324,19 @@ class TemplateTransformer {
           <p style="color: #4D7673; font-size: 1.4rem; font-weight: 600; margin: 0;">
             OptimizED Strategic Solutions
           </p>
-          ${document.author ? `<p style="color: #6C757D; font-size: 1rem; margin: 0.5rem 0;">Author: ${document.author}</p>` : ''}
+          ${documentData.author ? `<p style="color: #6C757D; font-size: 1rem; margin: 0.5rem 0;">Author: ${documentData.author}</p>` : ''}
           <p style="color: #6C757D; font-size: 1rem; margin: 0.5rem 0;">
-            ${document.date || new Date().toLocaleDateString()}
+            ${documentData.date || new Date().toLocaleDateString()}
           </p>
         </div>
       </div>
     `;
 
     // Process document elements with enhanced formatting
-    if (document.elements) {
+    if (documentData.elements) {
       let listOpen = false;
       
-      document.elements.forEach((element, index) => {
+      documentData.elements.forEach((element, index) => {
         switch (element.type) {
           case 'heading':
             // Close any open list
@@ -417,11 +428,11 @@ class TemplateTransformer {
     return html;
   }
 
-  generateOutline(document) {
+  generateOutline(documentData) {
     let outline = '<ul>';
     
-    if (document.elements) {
-      document.elements.forEach((element, index) => {
+    if (documentData.elements) {
+      documentData.elements.forEach((element, index) => {
         if (element.type === 'heading') {
           const level = element.level || 1;
           const indent = (level - 1) * 20;
@@ -645,7 +656,31 @@ document.head.appendChild(style);
 
 // Initialize the application when DOM is loaded
 document.addEventListener('DOMContentLoaded', () => {
-  new TemplateTransformer();
+  try {
+    window.templateTransformer = new TemplateTransformer();
+    console.log('OptimizED Template Transformer initialized successfully');
+  } catch (error) {
+    console.error('Failed to initialize Template Transformer:', error);
+    // Show error to user
+    const errorDiv = document.createElement('div');
+    errorDiv.style.cssText = `
+      position: fixed;
+      top: 20px;
+      left: 20px;
+      background: #dc3545;
+      color: white;
+      padding: 1rem;
+      border-radius: 6px;
+      z-index: 9999;
+      max-width: 400px;
+    `;
+    errorDiv.innerHTML = `
+      <strong>Initialization Error:</strong><br>
+      ${error.message}<br>
+      <small>Please refresh the page and try again.</small>
+    `;
+    document.body.appendChild(errorDiv);
+  }
 });
 
 // Warn about unsaved changes
