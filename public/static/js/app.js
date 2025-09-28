@@ -38,11 +38,37 @@ class TemplateTransformer {
     if (downloadPdfBtn) downloadPdfBtn.addEventListener('click', () => this.downloadDocument('pdf'));
     if (resetBtn) resetBtn.addEventListener('click', this.resetDocument.bind(this));
 
+    // Format controls
+    this.setupFormatControls();
+
     // Google Auth
     const googleAuthBtn = document.getElementById('google-auth');
     if (googleAuthBtn) {
       googleAuthBtn.addEventListener('click', this.authenticateGoogle.bind(this));
     }
+  }
+
+  setupFormatControls() {
+    const headerSelect = document.getElementById('header-select');
+    const boldBtn = document.getElementById('bold-btn');
+    const italicBtn = document.getElementById('italic-btn');
+    const underlineBtn = document.getElementById('underline-btn');
+    const bulletBtn = document.getElementById('bullet-list-btn');
+    const numberBtn = document.getElementById('number-list-btn');
+    const indentBtn = document.getElementById('indent-btn');
+    const outdentBtn = document.getElementById('outdent-btn');
+
+    if (headerSelect) {
+      headerSelect.addEventListener('change', this.changeElementFormat.bind(this));
+    }
+
+    if (boldBtn) boldBtn.addEventListener('click', () => this.toggleFormat('bold'));
+    if (italicBtn) italicBtn.addEventListener('click', () => this.toggleFormat('italic'));
+    if (underlineBtn) underlineBtn.addEventListener('click', () => this.toggleFormat('underline'));
+    if (bulletBtn) bulletBtn.addEventListener('click', () => this.toggleList('bullet'));
+    if (numberBtn) numberBtn.addEventListener('click', () => this.toggleList('number'));
+    if (indentBtn) indentBtn.addEventListener('click', () => this.adjustIndent(1));
+    if (outdentBtn) outdentBtn.addEventListener('click', () => this.adjustIndent(-1));
   }
 
   setupTabSwitching() {
@@ -294,6 +320,9 @@ class TemplateTransformer {
       let html = this.generateStyledHTML(documentData);
       editor.innerHTML = html;
 
+      // Add event listeners to editable elements
+      this.setupEditableElements();
+
       // Generate outline
       if (outline) {
         const outlineHTML = this.generateOutline(documentData);
@@ -303,6 +332,93 @@ class TemplateTransformer {
       console.error('Error rendering document:', error);
       this.showError('Failed to render document: ' + error.message);
     }
+  }
+
+  setupEditableElements() {
+    const editableElements = document.querySelectorAll('.editable-element');
+    
+    editableElements.forEach(element => {
+      // Click to select
+      element.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.selectElement(element);
+      });
+
+      // Track content changes
+      element.addEventListener('input', (e) => {
+        this.updateElementContent(element);
+      });
+
+      // Handle enter key for new elements
+      element.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          this.handleEnterKey(element);
+        }
+      });
+    });
+
+    // Click elsewhere to deselect
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.editable-element') && !e.target.closest('.editor-toolbar')) {
+        this.deselectElement();
+      }
+    });
+  }
+
+  updateElementContent(elementEl) {
+    const elementId = parseInt(elementEl.dataset.elementId);
+    const element = this.currentDocument.elements[elementId];
+    
+    if (element.type === 'list') {
+      // Update list items
+      const listItems = elementEl.querySelectorAll('li');
+      element.items = Array.from(listItems).map(li => li.textContent.trim());
+    } else {
+      // Update regular content
+      element.content = elementEl.textContent.trim();
+    }
+
+    this.hasUnsavedChanges = true;
+  }
+
+  handleEnterKey(elementEl) {
+    const elementId = parseInt(elementEl.dataset.elementId);
+    const element = this.currentDocument.elements[elementId];
+    
+    // Create a new paragraph element after this one
+    const newElement = {
+      type: 'paragraph',
+      content: '',
+      formatting: {}
+    };
+
+    // Insert after current element
+    this.currentDocument.elements.splice(elementId + 1, 0, newElement);
+    
+    // Re-render and focus new element
+    this.renderDocument(this.currentDocument);
+    
+    setTimeout(() => {
+      const newElementEl = document.querySelector(`[data-element-id="${elementId + 1}"]`);
+      if (newElementEl) {
+        this.selectElement(newElementEl);
+        newElementEl.focus();
+      }
+    }, 100);
+  }
+
+  deselectElement() {
+    const selected = document.querySelector('.editable-element.selected');
+    if (selected) {
+      selected.classList.remove('selected');
+    }
+    this.selectedElement = null;
+
+    // Reset format controls
+    const headerSelect = document.getElementById('header-select');
+    if (headerSelect) headerSelect.value = 'paragraph';
+    this.updateFormatButtons({});
   }
 
   generateStyledHTML(documentData) {
@@ -332,86 +448,11 @@ class TemplateTransformer {
       </div>
     `;
 
-    // Process document elements with enhanced formatting
+    // Process document elements with editable functionality
     if (documentData.elements) {
-      let listOpen = false;
-      
       documentData.elements.forEach((element, index) => {
-        switch (element.type) {
-          case 'heading':
-            // Close any open list
-            if (listOpen) {
-              html += '</ul>';
-              listOpen = false;
-            }
-            
-            const level = Math.min(element.level || 1, 6);
-            const headingId = `heading-${index}`;
-            let headingStyle = '';
-            
-            if (level === 1) {
-              headingStyle = 'font-size: 2.5rem; color: #4D7673; border-bottom: 3px solid #C1A76E; padding-bottom: 0.5rem; margin: 2.5rem 0 1.5rem 0;';
-            } else if (level === 2) {
-              headingStyle = 'font-size: 2rem; color: #4D7673; margin: 2rem 0 1rem 0;';
-            } else {
-              headingStyle = 'font-size: 1.5rem; color: #2C3E50; margin: 1.5rem 0 0.75rem 0;';
-            }
-            
-            html += `<h${level} id="${headingId}" style="font-family: 'Playfair Display', serif; font-weight: ${level <= 2 ? '700' : '600'}; ${headingStyle}">${element.content}</h${level}>`;
-            break;
-            
-          case 'paragraph':
-            // Close any open list
-            if (listOpen) {
-              html += '</ul>';
-              listOpen = false;
-            }
-            
-            html += `<p style="margin: 1.2rem 0; line-height: 1.8; text-align: justify; color: #2C3E50; font-size: 1.1rem;">${element.content}</p>`;
-            break;
-            
-          case 'list':
-            // Close any open list first
-            if (listOpen) {
-              html += '</ul>';
-            }
-            
-            html += '<ul style="margin: 1.2rem 0; padding-left: 2rem; color: #2C3E50;">';
-            element.items.forEach(item => {
-              html += `<li style="margin: 0.75rem 0; line-height: 1.6; font-size: 1.1rem; list-style-type: none; position: relative;">
-                <span style="position: absolute; left: -1.5rem; color: #4D7673; font-weight: bold;">•</span>
-                ${item}
-              </li>`;
-            });
-            html += '</ul>';
-            listOpen = false;
-            break;
-            
-          case 'list-item':
-            if (!listOpen) {
-              html += '<ul style="margin: 1.2rem 0; padding-left: 2rem; color: #2C3E50;">';
-              listOpen = true;
-            }
-            html += `<li style="margin: 0.75rem 0; line-height: 1.6; font-size: 1.1rem; list-style-type: none; position: relative;">
-              <span style="position: absolute; left: -1.5rem; color: #4D7673; font-weight: bold;">•</span>
-              ${element.content}
-            </li>`;
-            break;
-            
-          default:
-            // Close any open list
-            if (listOpen) {
-              html += '</ul>';
-              listOpen = false;
-            }
-            html += `<p style="margin: 1.2rem 0; line-height: 1.8; color: #2C3E50; font-size: 1.1rem;">${element.content}</p>`;
-        }
+        html += this.generateEditableElement(element, index);
       });
-      
-      // Close any remaining open list
-      if (listOpen) {
-        html += '</ul>';
-      }
     }
 
     // Add footer with branding
@@ -426,6 +467,72 @@ class TemplateTransformer {
 
     html += '</div>';
     return html;
+  }
+
+  generateEditableElement(element, index) {
+    const formatting = element.formatting || {};
+    const indent = element.indent || 0;
+    
+    let classes = ['editable-element'];
+    if (formatting.bold) classes.push('bold-text');
+    if (formatting.italic) classes.push('italic-text');
+    if (formatting.underline) classes.push('underline-text');
+    if (indent > 0) classes.push(`indent-${indent}`);
+
+    const classStr = classes.join(' ');
+    const elementData = `data-element-id="${index}"`;
+
+    switch (element.type) {
+      case 'heading':
+        const level = Math.min(Math.max(element.level || 1, 1), 7);
+        return `
+          <div class="${classStr} header-${level}" ${elementData} contenteditable="true">
+            ${this.escapeHtml(element.content)}
+          </div>
+        `;
+
+      case 'paragraph':
+        return `
+          <div class="${classStr}" ${elementData} contenteditable="true" style="margin: 1.2rem 0; line-height: 1.8; color: #2C3E50; font-size: 1.1rem;">
+            ${this.escapeHtml(element.content)}
+          </div>
+        `;
+
+      case 'list':
+        const listClass = element.listType === 'number' ? 'number-list' : 'bullet-list';
+        let listHtml = `<${element.listType === 'number' ? 'ol' : 'ul'} class="${classStr} ${listClass}" ${elementData}>`;
+        
+        if (element.items && Array.isArray(element.items)) {
+          element.items.forEach((item, itemIndex) => {
+            listHtml += `<li data-item-index="${itemIndex}" contenteditable="true">${this.escapeHtml(item)}</li>`;
+          });
+        }
+        
+        listHtml += `</${element.listType === 'number' ? 'ol' : 'ul'}>`;
+        return listHtml;
+
+      case 'image':
+        return `
+          <div class="${classStr} image-container" ${elementData}>
+            <img src="${element.src}" alt="${this.escapeHtml(element.alt || 'Document Image')}" class="document-image" />
+            <div class="image-caption" contenteditable="true">${this.escapeHtml(element.content || element.alt || '')}</div>
+          </div>
+        `;
+
+      default:
+        return `
+          <div class="${classStr}" ${elementData} contenteditable="true" style="margin: 1.2rem 0; line-height: 1.8; color: #2C3E50; font-size: 1.1rem;">
+            ${this.escapeHtml(element.content || '')}
+          </div>
+        `;
+    }
+  }
+
+  escapeHtml(text) {
+    if (!text) return '';
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
   }
 
   generateOutline(documentData) {
@@ -489,14 +596,26 @@ class TemplateTransformer {
       button.innerHTML = `<span class="loading">Generating ${format.toUpperCase()}</span>`;
       button.disabled = true;
 
-      const response = await fetch(`/api/export/${format}/mock-doc-id`);
+      // Get the current state of the document from the editor
+      const currentDocumentState = this.getCurrentDocumentState();
+
+      const response = await fetch(`/api/export/${format}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          document: currentDocumentState,
+          content: this.getEditorHTML()
+        })
+      });
       
       if (response.ok) {
         const blob = await response.blob();
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `optimized-document.${format}`;
+        a.download = `${this.currentDocument.title.replace(/[^a-z0-9]/gi, '_').toLowerCase() || 'optimized-document'}.${format}`;
         document.body.appendChild(a);
         a.click();
         window.URL.revokeObjectURL(url);
@@ -504,7 +623,8 @@ class TemplateTransformer {
         
         this.showSuccess(`${format.toUpperCase()} downloaded successfully`);
       } else {
-        throw new Error(`Failed to generate ${format.toUpperCase()}`);
+        const errorData = await response.json();
+        throw new Error(errorData.error || `Failed to generate ${format.toUpperCase()}`);
       }
 
     } catch (error) {
@@ -513,6 +633,36 @@ class TemplateTransformer {
       button.innerHTML = originalText;
       button.disabled = false;
     }
+  }
+
+  getCurrentDocumentState() {
+    // Update document with current content from editable elements
+    const updatedDocument = JSON.parse(JSON.stringify(this.currentDocument));
+    
+    const editableElements = document.querySelectorAll('.editable-element');
+    editableElements.forEach(element => {
+      const elementId = parseInt(element.dataset.elementId);
+      if (updatedDocument.elements[elementId]) {
+        if (updatedDocument.elements[elementId].type === 'list') {
+          const listItems = element.querySelectorAll('li');
+          updatedDocument.elements[elementId].items = Array.from(listItems).map(li => li.textContent.trim());
+        } else if (updatedDocument.elements[elementId].type === 'image') {
+          const caption = element.querySelector('.image-caption');
+          if (caption) {
+            updatedDocument.elements[elementId].content = caption.textContent.trim();
+          }
+        } else {
+          updatedDocument.elements[elementId].content = element.textContent.trim();
+        }
+      }
+    });
+
+    return updatedDocument;
+  }
+
+  getEditorHTML() {
+    const editor = document.getElementById('document-editor');
+    return editor ? editor.innerHTML : '';
   }
 
   resetDocument() {
@@ -565,6 +715,145 @@ class TemplateTransformer {
 2. Paste the URL in the field below and click "Process Document"
 
 Alternatively: Copy your document text and use the "Paste Text" option for immediate processing.`);
+  }
+
+  changeElementFormat() {
+    if (!this.selectedElement) return;
+
+    const headerSelect = document.getElementById('header-select');
+    const newFormat = headerSelect.value;
+    
+    // Update the element in the document data
+    const elementId = this.selectedElement.dataset.elementId;
+    const element = this.currentDocument.elements[parseInt(elementId)];
+    
+    if (newFormat === 'paragraph') {
+      element.type = 'paragraph';
+      delete element.level;
+    } else if (newFormat.startsWith('heading-')) {
+      element.type = 'heading';
+      element.level = parseInt(newFormat.split('-')[1]);
+    }
+
+    // Re-render the document
+    this.renderDocument(this.currentDocument);
+    this.hasUnsavedChanges = true;
+  }
+
+  toggleFormat(format) {
+    if (!this.selectedElement) return;
+
+    const elementId = this.selectedElement.dataset.elementId;
+    const element = this.currentDocument.elements[parseInt(elementId)];
+    
+    if (!element.formatting) {
+      element.formatting = {};
+    }
+    
+    element.formatting[format] = !element.formatting[format];
+    
+    // Update the visual formatting
+    this.applyElementFormatting(this.selectedElement, element.formatting);
+    this.updateFormatButtons(element.formatting);
+    this.hasUnsavedChanges = true;
+  }
+
+  toggleList(listType) {
+    if (!this.selectedElement) return;
+
+    const elementId = this.selectedElement.dataset.elementId;
+    const element = this.currentDocument.elements[parseInt(elementId)];
+    
+    if (element.type === 'paragraph') {
+      // Convert to list
+      element.type = 'list';
+      element.listType = listType;
+      element.items = [element.content];
+      delete element.content;
+    } else if (element.type === 'list') {
+      // Toggle list type or convert back to paragraph
+      if (element.listType === listType) {
+        element.type = 'paragraph';
+        element.content = element.items ? element.items.join(' ') : '';
+        delete element.listType;
+        delete element.items;
+      } else {
+        element.listType = listType;
+      }
+    }
+
+    this.renderDocument(this.currentDocument);
+    this.hasUnsavedChanges = true;
+  }
+
+  adjustIndent(direction) {
+    if (!this.selectedElement) return;
+
+    const elementId = this.selectedElement.dataset.elementId;
+    const element = this.currentDocument.elements[parseInt(elementId)];
+    
+    if (!element.indent) element.indent = 0;
+    
+    element.indent = Math.max(0, Math.min(4, element.indent + direction));
+    
+    this.applyElementIndent(this.selectedElement, element.indent);
+    this.hasUnsavedChanges = true;
+  }
+
+  selectElement(elementEl) {
+    // Clear previous selection
+    const prevSelected = document.querySelector('.editable-element.selected');
+    if (prevSelected) {
+      prevSelected.classList.remove('selected');
+    }
+
+    // Select new element
+    elementEl.classList.add('selected');
+    this.selectedElement = elementEl;
+
+    // Update format controls
+    const elementId = parseInt(elementEl.dataset.elementId);
+    const element = this.currentDocument.elements[elementId];
+    this.updateFormatControls(element);
+  }
+
+  updateFormatControls(element) {
+    const headerSelect = document.getElementById('header-select');
+    
+    if (element.type === 'heading') {
+      headerSelect.value = `heading-${element.level || 1}`;
+    } else {
+      headerSelect.value = 'paragraph';
+    }
+
+    this.updateFormatButtons(element.formatting || {});
+  }
+
+  updateFormatButtons(formatting) {
+    const boldBtn = document.getElementById('bold-btn');
+    const italicBtn = document.getElementById('italic-btn');
+    const underlineBtn = document.getElementById('underline-btn');
+
+    if (boldBtn) boldBtn.classList.toggle('active', !!formatting.bold);
+    if (italicBtn) italicBtn.classList.toggle('active', !!formatting.italic);
+    if (underlineBtn) underlineBtn.classList.toggle('active', !!formatting.underline);
+  }
+
+  applyElementFormatting(elementEl, formatting) {
+    elementEl.classList.toggle('bold-text', !!formatting.bold);
+    elementEl.classList.toggle('italic-text', !!formatting.italic);
+    elementEl.classList.toggle('underline-text', !!formatting.underline);
+  }
+
+  applyElementIndent(elementEl, indent) {
+    // Remove existing indent classes
+    for (let i = 1; i <= 4; i++) {
+      elementEl.classList.remove(`indent-${i}`);
+    }
+    
+    if (indent > 0) {
+      elementEl.classList.add(`indent-${indent}`);
+    }
   }
 
   showError(message) {

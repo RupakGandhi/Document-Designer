@@ -62,10 +62,49 @@ app.get('/', (c) => {
         <div class="editor-section" id="editor-section" style="display: none;">
           <h2>Review & Edit</h2>
           <div class="editor-toolbar">
-            <button id="save-btn" class="btn-secondary">Save Changes</button>
-            <button id="download-docx-btn" class="btn-primary">Download Word</button>
-            <button id="download-pdf-btn" class="btn-primary">Download PDF</button>
-            <button id="reset-btn" class="btn-secondary">Reset</button>
+            <div class="format-controls">
+              <label for="header-select">Format:</label>
+              <select id="header-select" class="format-dropdown">
+                <option value="paragraph">Normal Text</option>
+                <option value="heading-1">Header 1</option>
+                <option value="heading-2">Header 2</option>
+                <option value="heading-3">Header 3</option>
+                <option value="heading-4">Header 4</option>
+                <option value="heading-5">Header 5</option>
+                <option value="heading-6">Header 6</option>
+                <option value="heading-7">Header 7</option>
+              </select>
+              
+              <button id="bold-btn" class="format-btn" title="Bold">
+                <i class="fas fa-bold"></i>
+              </button>
+              <button id="italic-btn" class="format-btn" title="Italic">
+                <i class="fas fa-italic"></i>
+              </button>
+              <button id="underline-btn" class="format-btn" title="Underline">
+                <i class="fas fa-underline"></i>
+              </button>
+              
+              <button id="bullet-list-btn" class="format-btn" title="Bullet List">
+                <i class="fas fa-list-ul"></i>
+              </button>
+              <button id="number-list-btn" class="format-btn" title="Numbered List">
+                <i class="fas fa-list-ol"></i>
+              </button>
+              <button id="indent-btn" class="format-btn" title="Indent">
+                <i class="fas fa-indent"></i>
+              </button>
+              <button id="outdent-btn" class="format-btn" title="Outdent">
+                <i class="fas fa-outdent"></i>
+              </button>
+            </div>
+            
+            <div class="action-controls">
+              <button id="save-btn" class="btn-secondary">Save Changes</button>
+              <button id="download-docx-btn" class="btn-primary">Download Word</button>
+              <button id="download-pdf-btn" class="btn-primary">Download PDF</button>
+              <button id="reset-btn" class="btn-secondary">Reset</button>
+            </div>
           </div>
           <div class="editor-container">
             <div class="document-outline">
@@ -214,14 +253,64 @@ app.post('/api/google-doc', async (c) => {
   }
 })
 
+// Updated export routes to handle current document state
+app.post('/api/export/:format', async (c) => {
+  try {
+    const format = c.req.param('format')
+    const { document: documentData, content } = await c.req.json()
+    
+    if (!documentData) {
+      return c.json({ success: false, error: 'No document data provided' }, 400)
+    }
+    
+    const filename = `${(documentData.title || 'optimized-document').replace(/[^a-z0-9]/gi, '_').toLowerCase()}`
+    
+    if (format === 'docx') {
+      // Generate DOCX file with current document state
+      const docxBuffer = await generateDocxFromDocument(documentData, content)
+      return new Response(docxBuffer, {
+        headers: {
+          'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'Content-Disposition': `attachment; filename="${filename}.docx"`
+        }
+      })
+    } else if (format === 'pdf') {
+      // Generate PDF file with current document state
+      const pdfBuffer = await generatePdfFromDocument(documentData, content)
+      return new Response(pdfBuffer, {
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `attachment; filename="${filename}.pdf"`
+        }
+      })
+    }
+    
+    return c.json({ success: false, error: 'Invalid format' }, 400)
+  } catch (error) {
+    console.error('Export error:', error)
+    return c.json({ success: false, error: error.message }, 500)
+  }
+})
+
+// Legacy route for backward compatibility
 app.get('/api/export/:format/:documentId', async (c) => {
   try {
     const format = c.req.param('format')
     const documentId = c.req.param('documentId')
     
+    // Create a simple placeholder document for legacy calls
+    const placeholderDoc = {
+      title: 'OptimizED Document',
+      author: '',
+      date: new Date().toLocaleDateString(),
+      elements: [
+        { type: 'heading', level: 1, content: 'OptimizED Document Template' },
+        { type: 'paragraph', content: 'This document was generated using the OptimizED Template Transformer.' }
+      ]
+    }
+    
     if (format === 'docx') {
-      // Generate DOCX file
-      const docxBuffer = await generateDocx(documentId)
+      const docxBuffer = await generateDocxFromDocument(placeholderDoc, '')
       return new Response(docxBuffer, {
         headers: {
           'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -229,8 +318,7 @@ app.get('/api/export/:format/:documentId', async (c) => {
         }
       })
     } else if (format === 'pdf') {
-      // Generate PDF file
-      const pdfBuffer = await generatePdf(documentId)
+      const pdfBuffer = await generatePdfFromDocument(placeholderDoc, '')
       return new Response(pdfBuffer, {
         headers: {
           'Content-Type': 'application/pdf',
@@ -403,6 +491,8 @@ async function parseDocxDocument(arrayBuffer: ArrayBuffer): Promise<any> {
   try {
     // Use JSZip to parse the DOCX file (which is a ZIP archive)
     const JSZip = await import('jszip')
+    const xml2js = await import('xml2js')
+    
     const zip = new JSZip.default()
     const zipContent = await zip.loadAsync(arrayBuffer)
     
@@ -412,70 +502,234 @@ async function parseDocxDocument(arrayBuffer: ArrayBuffer): Promise<any> {
       throw new Error('Invalid DOCX file: document.xml not found')
     }
     
-    // Parse the XML to extract text content
-    const document = {
-      title: '',
-      author: '',
-      date: new Date().toLocaleDateString(),
-      elements: [] as any[]
+    // Parse XML using xml2js for better structure
+    const parser = new xml2js.Parser()
+    const xmlDoc = await parser.parseStringPromise(documentXml)
+    
+    // Extract images and media
+    const mediaFiles = new Map()
+    const mediaFolder = zipContent.folder('word/media')
+    if (mediaFolder) {
+      await Promise.all(Object.keys(mediaFolder.files).map(async (filename) => {
+        if (mediaFolder.files[filename] && !mediaFolder.files[filename].dir) {
+          const imageData = await mediaFolder.files[filename].async('base64')
+          const extension = filename.split('.').pop()?.toLowerCase()
+          const mimeType = extension === 'png' ? 'image/png' : 
+                          extension === 'jpg' || extension === 'jpeg' ? 'image/jpeg' :
+                          extension === 'gif' ? 'image/gif' : 'image/png'
+          
+          mediaFiles.set(filename, {
+            data: `data:${mimeType};base64,${imageData}`,
+            filename: filename,
+            mimeType: mimeType
+          })
+        }
+      }))
     }
     
-    // Simple XML parsing for text extraction
-    // This is a basic implementation - in production you'd use a proper XML parser
-    const textMatches = documentXml.match(/<w:t[^>]*>([^<]*)<\/w:t>/g) || []
-    const paragraphMatches = documentXml.match(/<w:p[^>]*>.*?<\/w:p>/gs) || []
-    
-    let extractedText = ''
-    textMatches.forEach(match => {
-      const textContent = match.replace(/<[^>]*>/g, '')
-      if (textContent.trim()) {
-        extractedText += textContent.trim() + '\n'
-      }
-    })
-    
-    if (extractedText.trim()) {
-      // Parse the extracted text using our existing text parser
-      return parseTextDocument(extractedText.trim())
-    } else {
-      // Fallback: try to extract from paragraphs
-      let paragraphText = ''
-      paragraphMatches.forEach((para, index) => {
-        const textInPara = (para.match(/<w:t[^>]*>([^<]*)<\/w:t>/g) || [])
-          .map(t => t.replace(/<[^>]*>/g, ''))
-          .join(' ')
-          .trim()
-        
-        if (textInPara) {
-          paragraphText += textInPara + '\n'
+    // Parse relationships to map image references
+    const relsXml = await zipContent.file('word/_rels/document.xml.rels')?.async('text')
+    const relationships = new Map()
+    if (relsXml) {
+      const relsDoc = await parser.parseStringPromise(relsXml)
+      const rels = relsDoc?.Relationships?.Relationship || []
+      rels.forEach((rel: any) => {
+        if (rel.$.Type?.includes('image')) {
+          const target = rel.$.Target.replace('media/', '')
+          relationships.set(rel.$.Id, target)
         }
       })
-      
-      if (paragraphText.trim()) {
-        return parseTextDocument(paragraphText.trim())
+    }
+    
+    // Extract document properties for metadata
+    let docTitle = ''
+    let docAuthor = ''
+    
+    try {
+      const corePropsXml = await zipContent.file('docProps/core.xml')?.async('text')
+      if (corePropsXml) {
+        const coreDoc = await parser.parseStringPromise(corePropsXml)
+        docTitle = coreDoc?.['cp:coreProperties']?.['dc:title']?.[0] || ''
+        docAuthor = coreDoc?.['cp:coreProperties']?.['dc:creator']?.[0] || ''
+      }
+    } catch (e) {
+      // Core properties are optional
+    }
+    
+    const document = {
+      title: docTitle || 'DOCX Document',
+      author: docAuthor || '',
+      date: new Date().toLocaleDateString(),
+      elements: [] as any[],
+      images: Array.from(mediaFiles.values())
+    }
+    
+    // Process document body paragraphs with proper structure preservation
+    const body = xmlDoc?.['w:document']?.['w:body']?.[0]
+    if (body && body['w:p']) {
+      body['w:p'].forEach((paragraph: any, index: number) => {
+        const element = processParagraph(paragraph, relationships, mediaFiles, index)
+        if (element) {
+          document.elements.push(element)
+        }
+      })
+    }
+    
+    // If no title was found, use the first heading
+    if (!docTitle && document.elements.length > 0) {
+      const firstHeading = document.elements.find(el => el.type === 'heading')
+      if (firstHeading) {
+        document.title = firstHeading.content
       }
     }
     
-    // If no text found, return a basic structure
-    return {
-      title: 'DOCX Document',
-      author: '',
-      date: new Date().toLocaleDateString(),
-      elements: [
-        { type: 'heading', level: 1, content: 'DOCX Document' },
-        { type: 'paragraph', content: 'Document processed successfully. Content extracted from DOCX file.' }
-      ]
-    }
+    return document
   } catch (error) {
     console.error('DOCX parsing error:', error)
     throw new Error(`Failed to parse DOCX document: ${error.message}`)
   }
 }
 
+function processParagraph(paragraph: any, relationships: Map<string, string>, mediaFiles: Map<string, any>, index: number): any {
+  let textContent = ''
+  let isHeading = false
+  let headingLevel = 1
+  let hasImage = false
+  let imageData = null
+  let formatting = {
+    bold: false,
+    italic: false,
+    underline: false
+  }
+  
+  // Check paragraph properties for styling
+  const pPr = paragraph['w:pPr']?.[0]
+  if (pPr) {
+    // Check for heading style
+    const pStyle = pPr['w:pStyle']?.[0]?.$?.['w:val']
+    if (pStyle) {
+      const styleMatch = pStyle.match(/heading(\d+)/i) || pStyle.match(/title/i)
+      if (styleMatch) {
+        isHeading = true
+        headingLevel = styleMatch[1] ? parseInt(styleMatch[1]) : 1
+      }
+    }
+    
+    // Check for outline level (another way to detect headings)
+    const outlineLvl = pPr['w:outlineLvl']?.[0]?.$?.['w:val']
+    if (outlineLvl !== undefined) {
+      isHeading = true
+      headingLevel = parseInt(outlineLvl) + 1
+    }
+  }
+  
+  // Process runs and content
+  const runs = paragraph['w:r'] || []
+  runs.forEach((run: any) => {
+    // Check for images
+    const drawings = run['w:drawing'] || []
+    drawings.forEach((drawing: any) => {
+      const blips = extractBlips(drawing)
+      blips.forEach((blipId: string) => {
+        const mediaFile = relationships.get(blipId)
+        if (mediaFile && mediaFiles.has(mediaFile)) {
+          hasImage = true
+          imageData = mediaFiles.get(mediaFile)
+        }
+      })
+    })
+    
+    // Check for text content
+    const texts = run['w:t'] || []
+    texts.forEach((text: any) => {
+      if (typeof text === 'string') {
+        textContent += text
+      } else if (text._) {
+        textContent += text._
+      }
+    })
+    
+    // Check text formatting
+    const rPr = run['w:rPr']?.[0]
+    if (rPr) {
+      if (rPr['w:b']) formatting.bold = true
+      if (rPr['w:i']) formatting.italic = true
+      if (rPr['w:u']) formatting.underline = true
+    }
+  })
+  
+  textContent = textContent.trim()
+  
+  // Return appropriate element type
+  if (hasImage && imageData) {
+    return {
+      type: 'image',
+      content: textContent || `Image ${index + 1}`,
+      src: imageData.data,
+      filename: imageData.filename,
+      alt: textContent || 'Document Image'
+    }
+  } else if (textContent) {
+    // Auto-detect headings if not already marked
+    if (!isHeading && (
+      textContent.length < 100 && 
+      textContent === textContent.toUpperCase() && 
+      /^[A-Z0-9\s\-\.]+$/.test(textContent)
+    )) {
+      isHeading = true
+      headingLevel = 2
+    }
+    
+    return {
+      type: isHeading ? 'heading' : 'paragraph',
+      level: headingLevel,
+      content: textContent,
+      formatting: formatting,
+      originalIndex: index
+    }
+  }
+  
+  return null
+}
+
+function extractBlips(drawing: any): string[] {
+  const blips: string[] = []
+  
+  function traverse(obj: any) {
+    if (obj && typeof obj === 'object') {
+      if (obj['a:blip'] && obj['a:blip'][0] && obj['a:blip'][0].$ && obj['a:blip'][0].$['r:embed']) {
+        blips.push(obj['a:blip'][0].$['r:embed'])
+      }
+      
+      Object.values(obj).forEach(value => {
+        if (Array.isArray(value)) {
+          value.forEach(traverse)
+        } else if (typeof value === 'object') {
+          traverse(value)
+        }
+      })
+    }
+  }
+  
+  traverse(drawing)
+  return blips
+}
+
 function generateDocumentId(): string {
   return 'doc-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9)
 }
 
-async function generateDocx(documentId: string): Promise<ArrayBuffer> {
+function escapeXml(text: string): string {
+  if (!text) return ''
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
+async function generateDocxFromDocument(documentData: any, htmlContent: string): Promise<ArrayBuffer> {
   try {
     // Create a DOCX file using JSZip with proper Word structure
     const JSZip = await import('jszip')
@@ -546,8 +800,8 @@ async function generateDocx(documentId: string): Promise<ArrayBuffer> {
   </w:style>
 </w:styles>`
     
-    // word/document.xml with OptimizED content
-    const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    // Generate document content from actual document data
+    let documentContent = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
     <w:p>
@@ -583,17 +837,48 @@ async function generateDocx(documentId: string): Promise<ArrayBuffer> {
         <w:pStyle w:val="Heading1"/>
       </w:pPr>
       <w:r>
-        <w:t>Professional Document Template</w:t>
+        <w:t>${escapeXml(documentData.title || 'Professional Document')}</w:t>
       </w:r>
-    </w:p>
+    </w:p>`
+
+    // Add actual document elements
+    if (documentData.elements && documentData.elements.length > 0) {
+      documentData.elements.forEach((element: any) => {
+        switch (element.type) {
+          case 'heading':
+            const headingStyle = element.level <= 2 ? 'Heading1' : 'Normal'
+            documentContent += `
+    <w:p>
+      <w:pPr>
+        <w:pStyle w:val="${headingStyle}"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:b/>
+          <w:sz w:val="${Math.max(28 - (element.level - 1) * 4, 16)}"/>
+          <w:color w:val="4D7673"/>
+        </w:rPr>
+        <w:t>${escapeXml(element.content || '')}</w:t>
+      </w:r>
+    </w:p>`
+            break
+            
+          case 'paragraph':
+            documentContent += `
     <w:p>
       <w:pPr>
         <w:spacing w:after="120"/>
       </w:pPr>
       <w:r>
-        <w:t>This document has been professionally formatted using the OptimizED Template Transformer. The formatting includes:</w:t>
+        <w:t>${escapeXml(element.content || '')}</w:t>
       </w:r>
-    </w:p>
+    </w:p>`
+            break
+            
+          case 'list':
+            if (element.items) {
+              element.items.forEach((item: string) => {
+                documentContent += `
     <w:p>
       <w:pPr>
         <w:numPr>
@@ -602,39 +887,17 @@ async function generateDocx(documentId: string): Promise<ArrayBuffer> {
         </w:numPr>
       </w:pPr>
       <w:r>
-        <w:t>OptimizED branding and color scheme</w:t>
+        <w:t>${escapeXml(item)}</w:t>
       </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:numPr>
-          <w:ilvl w:val="0"/>
-          <w:numId w:val="1"/>
-        </w:numPr>
-      </w:pPr>
-      <w:r>
-        <w:t>Professional typography and spacing</w:t>
-      </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:numPr>
-          <w:ilvl w:val="0"/>
-          <w:numId w:val="1"/>
-        </w:numPr>
-      </w:pPr>
-      <w:r>
-        <w:t>Structured layout with proper hierarchy</w:t>
-      </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:spacing w:before="240"/>
-      </w:pPr>
-      <w:r>
-        <w:t>All content maintains the original structure while applying the OptimizED Strategic Solutions professional template.</w:t>
-      </w:r>
-    </w:p>
+    </w:p>`
+              })
+            }
+            break
+        }
+      })
+    }
+
+    documentContent += `
     <w:sectPr>
       <w:pgSz w:w="12240" w:h="15840"/>
       <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>
@@ -645,7 +908,7 @@ async function generateDocx(documentId: string): Promise<ArrayBuffer> {
     // Add files to ZIP
     zip.file('[Content_Types].xml', contentTypes)
     zip.folder('_rels').file('.rels', rels)
-    zip.folder('word').file('document.xml', document)
+    zip.folder('word').file('document.xml', documentContent)
     zip.folder('word').file('styles.xml', styles)
     zip.folder('word/_rels').file('document.xml.rels', documentRels)
     
@@ -661,7 +924,7 @@ async function generateDocx(documentId: string): Promise<ArrayBuffer> {
   }
 }
 
-async function generatePdf(documentId: string): Promise<ArrayBuffer> {
+async function generatePdfFromDocument(documentData: any, htmlContent: string): Promise<ArrayBuffer> {
   try {
     // Import pdf-lib for PDF generation
     const { PDFDocument, rgb, StandardFonts } = await import('pdf-lib')
@@ -714,7 +977,7 @@ async function generatePdf(documentId: string): Promise<ArrayBuffer> {
     yPosition -= 50
     
     // Document title
-    page.drawText('Professional Document', {
+    page.drawText(documentData.title || 'Professional Document', {
       x: 50,
       y: yPosition,
       size: 18,
@@ -724,22 +987,114 @@ async function generatePdf(documentId: string): Promise<ArrayBuffer> {
     
     yPosition -= 40
     
-    // Sample content
-    const sampleText = [
-      'This document has been professionally formatted using the OptimizED',
-      'Template Transformer. The formatting includes:',
-      '',
-      '• OptimizED branding and color scheme',
-      '• Professional typography and spacing', 
-      '• Structured layout with proper hierarchy',
-      '• Consistent formatting throughout',
-      '',
-      'All content maintains the original structure while applying',
-      'the OptimizED Strategic Solutions professional template.',
-      '',
-      'For full document processing, please use the web interface',
-      'to upload your content and generate a complete formatted document.'
-    ]
+    // Process actual document content
+    if (documentData.elements && documentData.elements.length > 0) {
+      documentData.elements.forEach((element) => {
+        if (yPosition < 100) return // Stop if we're near the bottom of the page
+        
+        switch (element.type) {
+          case 'heading':
+            const headingSize = Math.max(16 - (element.level || 1), 10)
+            page.drawText(element.content || '', {
+              x: 50,
+              y: yPosition,
+              size: headingSize,
+              font: helveticaBoldFont,
+              color: optimizedTeal
+            })
+            yPosition -= headingSize + 10
+            break
+            
+          case 'paragraph':
+            // Word wrap for long paragraphs
+            const words = (element.content || '').split(' ')
+            let currentLine = ''
+            const maxWidth = width - 100
+            
+            words.forEach(word => {
+              const testLine = currentLine + (currentLine ? ' ' : '') + word
+              const testWidth = helveticaFont.widthOfTextAtSize(testLine, 11)
+              
+              if (testWidth < maxWidth) {
+                currentLine = testLine
+              } else {
+                if (currentLine) {
+                  page.drawText(currentLine, {
+                    x: 50,
+                    y: yPosition,
+                    size: 11,
+                    font: helveticaFont,
+                    color: darkGrey
+                  })
+                  yPosition -= 18
+                }
+                currentLine = word
+              }
+            })
+            
+            if (currentLine) {
+              page.drawText(currentLine, {
+                x: 50,
+                y: yPosition,
+                size: 11,
+                font: helveticaFont,
+                color: darkGrey
+              })
+              yPosition -= 18
+            }
+            yPosition -= 5 // Extra space after paragraphs
+            break
+            
+          case 'list':
+            if (element.items) {
+              element.items.forEach((item, index) => {
+                const bullet = element.listType === 'number' ? `${index + 1}.` : '•'
+                page.drawText(`${bullet} ${item}`, {
+                  x: 70,
+                  y: yPosition,
+                  size: 11,
+                  font: helveticaFont,
+                  color: darkGrey
+                })
+                yPosition -= 18
+              })
+              yPosition -= 5
+            }
+            break
+        }
+      })
+    } else {
+      // Fallback content if no elements
+      const fallbackText = [
+        'This document has been professionally formatted using the OptimizED',
+        'Template Transformer with your original content preserved.',
+        '',
+        'Features applied:',
+        '• OptimizED branding and color scheme',
+        '• Professional typography and spacing', 
+        '• Structured layout with proper hierarchy',
+        '• All original content maintained'
+      ]
+      
+      fallbackText.forEach((line) => {
+        if (line === '') {
+          yPosition -= 15
+        } else {
+          const isBullet = line.startsWith('•')
+          const textColor = isBullet ? optimizedTeal : darkGrey
+          const font = isBullet ? helveticaFont : helveticaFont
+          
+          page.drawText(line, {
+            x: isBullet ? 70 : 50,
+            y: yPosition,
+            size: 11,
+            font: font,
+            color: textColor
+          })
+          yPosition -= 18
+        }
+      })
+    }
     
     sampleText.forEach((line) => {
       if (line === '') {
