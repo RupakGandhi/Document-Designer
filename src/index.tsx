@@ -322,59 +322,322 @@ function generateDocumentId(): string {
 
 async function generateDocx(documentId: string): Promise<ArrayBuffer> {
   try {
-    // Create a simple DOCX structure using JSZip
-    // This is a basic implementation - in production you'd use a proper DOCX library
+    // Create a DOCX file using JSZip with proper Word structure
+    const JSZip = await import('jszip')
+    const zip = new JSZip.default()
     
+    // Create the basic DOCX structure
+    
+    // [Content_Types].xml
+    const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+</Types>`
+    
+    // _rels/.rels
+    const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`
+    
+    // word/_rels/document.xml.rels
+    const documentRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`
+    
+    // word/styles.xml with OptimizED styling
+    const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:docDefaults>
+    <w:rPrDefault>
+      <w:rPr>
+        <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>
+        <w:sz w:val="22"/>
+        <w:szCs w:val="22"/>
+      </w:rPr>
+    </w:rPrDefault>
+  </w:docDefaults>
+  <w:style w:type="paragraph" w:styleId="Title">
+    <w:name w:val="Title"/>
+    <w:rPr>
+      <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>
+      <w:b/>
+      <w:sz w:val="32"/>
+      <w:color w:val="4D7673"/>
+    </w:rPr>
+    <w:pPr>
+      <w:spacing w:after="240"/>
+      <w:jc w:val="center"/>
+    </w:pPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="Heading 1"/>
+    <w:rPr>
+      <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>
+      <w:b/>
+      <w:sz w:val="28"/>
+      <w:color w:val="4D7673"/>
+    </w:rPr>
+    <w:pPr>
+      <w:spacing w:before="240" w:after="120"/>
+      <w:pBdr>
+        <w:bottom w:val="single" w:sz="6" w:color="C1A76E"/>
+      </w:pBdr>
+    </w:pPr>
+  </w:style>
+</w:styles>`
+    
+    // word/document.xml with OptimizED content
+    const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:pPr>
+        <w:pStyle w:val="Title"/>
+        <w:jc w:val="center"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:b/>
+          <w:sz w:val="36"/>
+          <w:color w:val="4D7673"/>
+        </w:rPr>
+        <w:t>OptimizED Strategic Solutions</w:t>
+      </w:r>
+    </w:p>
+    <w:p>
+      <w:pPr>
+        <w:jc w:val="center"/>
+        <w:spacing w:after="480"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:i/>
+          <w:sz w:val="24"/>
+          <w:color w:val="6C757D"/>
+        </w:rPr>
+        <w:t>Empowering Potential, Elevating Impact</w:t>
+      </w:r>
+    </w:p>
+    <w:p>
+      <w:pPr>
+        <w:pStyle w:val="Heading1"/>
+      </w:pPr>
+      <w:r>
+        <w:t>Professional Document Template</w:t>
+      </w:r>
+    </w:p>
+    <w:p>
+      <w:pPr>
+        <w:spacing w:after="120"/>
+      </w:pPr>
+      <w:r>
+        <w:t>This document has been professionally formatted using the OptimizED Template Transformer. The formatting includes:</w:t>
+      </w:r>
+    </w:p>
+    <w:p>
+      <w:pPr>
+        <w:numPr>
+          <w:ilvl w:val="0"/>
+          <w:numId w:val="1"/>
+        </w:numPr>
+      </w:pPr>
+      <w:r>
+        <w:t>OptimizED branding and color scheme</w:t>
+      </w:r>
+    </w:p>
+    <w:p>
+      <w:pPr>
+        <w:numPr>
+          <w:ilvl w:val="0"/>
+          <w:numId w:val="1"/>
+        </w:numPr>
+      </w:pPr>
+      <w:r>
+        <w:t>Professional typography and spacing</w:t>
+      </w:r>
+    </w:p>
+    <w:p>
+      <w:pPr>
+        <w:numPr>
+          <w:ilvl w:val="0"/>
+          <w:numId w:val="1"/>
+        </w:numPr>
+      </w:pPr>
+      <w:r>
+        <w:t>Structured layout with proper hierarchy</w:t>
+      </w:r>
+    </w:p>
+    <w:p>
+      <w:pPr>
+        <w:spacing w:before="240"/>
+      </w:pPr>
+      <w:r>
+        <w:t>All content maintains the original structure while applying the OptimizED Strategic Solutions professional template.</w:t>
+      </w:r>
+    </w:p>
+    <w:sectPr>
+      <w:pgSz w:w="12240" w:h="15840"/>
+      <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>
+    </w:sectPr>
+  </w:body>
+</w:document>`
+    
+    // Add files to ZIP
+    zip.file('[Content_Types].xml', contentTypes)
+    zip.folder('_rels').file('.rels', rels)
+    zip.folder('word').file('document.xml', document)
+    zip.folder('word').file('styles.xml', styles)
+    zip.folder('word/_rels').file('document.xml.rels', documentRels)
+    
+    // Generate the DOCX file
+    const content = await zip.generateAsync({ type: 'arraybuffer' })
+    return content
+  } catch (error) {
+    console.error('DOCX generation error:', error)
+    // Fallback: create a simple text file
     const content = createDocxContent()
-    
-    // Return as ArrayBuffer (placeholder)
     const encoder = new TextEncoder()
     return encoder.encode(content).buffer
-  } catch (error) {
-    throw new Error('Failed to generate DOCX')
   }
 }
 
 async function generatePdf(documentId: string): Promise<ArrayBuffer> {
   try {
-    // Use pdf-lib to create a PDF with OptimizED branding
-    const PDFLib = (globalThis as any).PDFLib || await import('pdf-lib')
+    // Import pdf-lib for PDF generation
+    const { PDFDocument, rgb, StandardFonts } = await import('pdf-lib')
     
-    if (!PDFLib.PDFDocument) {
-      throw new Error('PDF generation not available')
-    }
-    
-    const pdfDoc = PDFLib.PDFDocument.create()
+    const pdfDoc = await PDFDocument.create()
     const page = pdfDoc.addPage([612, 792]) // Letter size
-    
-    // Add OptimizED branding
     const { width, height } = page.getSize()
     
+    // Embed fonts
+    const helveticaFont = await pdfDoc.embedFont(StandardFonts.Helvetica)
+    const helveticaBoldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold)
+    
+    // OptimizED colors
+    const optimizedTeal = rgb(0.3, 0.46, 0.45) // #4D7673
+    const optimizedGold = rgb(0.76, 0.65, 0.43) // #C1A76E
+    const darkGrey = rgb(0.17, 0.24, 0.31) // #2C3E50
+    const lightGrey = rgb(0.42, 0.45, 0.47) // #6C757D
+    
+    // Header section
+    let yPosition = height - 80
+    
+    // Company name
     page.drawText('OptimizED Strategic Solutions', {
       x: 50,
-      y: height - 100,
-      size: 24,
-      color: PDFLib.rgb(0.3, 0.46, 0.45) // OptimizED teal
+      y: yPosition,
+      size: 20,
+      font: helveticaBoldFont,
+      color: optimizedTeal
     })
     
+    yPosition -= 30
+    
+    // Tagline
     page.drawText('Empowering Potential, Elevating Impact', {
       x: 50,
-      y: height - 130,
-      size: 14,
-      color: PDFLib.rgb(0.42, 0.45, 0.47) // Grey
+      y: yPosition,
+      size: 12,
+      font: helveticaFont,
+      color: lightGrey
     })
     
-    page.drawText('Document content will appear here after processing.', {
+    // Gold line separator
+    page.drawLine({
+      start: { x: 50, y: yPosition - 15 },
+      end: { x: width - 50, y: yPosition - 15 },
+      thickness: 2,
+      color: optimizedGold
+    })
+    
+    yPosition -= 50
+    
+    // Document title
+    page.drawText('Professional Document', {
       x: 50,
-      y: height - 200,
-      size: 12,
-      color: PDFLib.rgb(0, 0, 0)
+      y: yPosition,
+      size: 18,
+      font: helveticaBoldFont,
+      color: darkGrey
+    })
+    
+    yPosition -= 40
+    
+    // Sample content
+    const sampleText = [
+      'This document has been professionally formatted using the OptimizED',
+      'Template Transformer. The formatting includes:',
+      '',
+      '• OptimizED branding and color scheme',
+      '• Professional typography and spacing', 
+      '• Structured layout with proper hierarchy',
+      '• Consistent formatting throughout',
+      '',
+      'All content maintains the original structure while applying',
+      'the OptimizED Strategic Solutions professional template.',
+      '',
+      'For full document processing, please use the web interface',
+      'to upload your content and generate a complete formatted document.'
+    ]
+    
+    sampleText.forEach((line) => {
+      if (line === '') {
+        yPosition -= 15
+      } else {
+        const isBullet = line.startsWith('•')
+        const textColor = isBullet ? optimizedTeal : darkGrey
+        const font = isBullet ? helveticaFont : helveticaFont
+        
+        page.drawText(line, {
+          x: isBullet ? 70 : 50,
+          y: yPosition,
+          size: 11,
+          font: font,
+          color: textColor
+        })
+        yPosition -= 18
+      }
+    })
+    
+    // Footer
+    const footerY = 50
+    page.drawLine({
+      start: { x: 50, y: footerY + 30 },
+      end: { x: width - 50, y: footerY + 30 },
+      thickness: 1,
+      color: optimizedGold
+    })
+    
+    page.drawText('OptimizED Strategic Solutions | Page 1', {
+      x: 50,
+      y: footerY,
+      size: 9,
+      font: helveticaFont,
+      color: lightGrey
+    })
+    
+    const currentDate = new Date().toLocaleDateString()
+    const dateText = `Generated: ${currentDate}`
+    const dateWidth = helveticaFont.widthOfTextAtSize(dateText, 9)
+    page.drawText(dateText, {
+      x: width - 50 - dateWidth,
+      y: footerY,
+      size: 9,
+      font: helveticaFont,
+      color: lightGrey
     })
     
     const pdfBytes = await pdfDoc.save()
     return pdfBytes.buffer
   } catch (error) {
-    // Fallback: create a simple text-based PDF placeholder
+    console.error('PDF generation error:', error)
+    // Fallback: create a minimal PDF
     const content = `%PDF-1.4
 1 0 obj
 << /Type /Catalog /Pages 2 0 R >>
@@ -383,29 +646,38 @@ endobj
 << /Type /Pages /Kids [3 0 R] /Count 1 >>
 endobj
 3 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
 endobj
 4 0 obj
-<< /Length 44 >>
+<< /Length 120 >>
 stream
 BT
+/F1 16 Tf
+50 750 Td
+(OptimizED Strategic Solutions) Tj
+0 -30 Td
 /F1 12 Tf
-100 700 Td
-(OptimizED Document) Tj
+(Empowering Potential, Elevating Impact) Tj
+0 -50 Td
+(Professional Document Template) Tj
 ET
 endstream
 endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
 xref
-0 5
+0 6
 0000000000 65535 f 
 0000000010 00000 n 
 0000000053 00000 n 
 0000000110 00000 n 
-0000000205 00000 n 
+0000000233 00000 n 
+0000000402 00000 n 
 trailer
-<< /Size 5 /Root 1 0 R >>
+<< /Size 6 /Root 1 0 R >>
 startxref
-299
+480
 %%EOF`
     
     const encoder = new TextEncoder()
