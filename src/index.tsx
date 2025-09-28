@@ -259,6 +259,13 @@ app.post('/api/export/:format', async (c) => {
     const format = c.req.param('format')
     const { document: documentData, content } = await c.req.json()
     
+    console.log(`Export ${format} request:`, {
+      title: documentData?.title,
+      elementCount: documentData?.elements?.length,
+      hasContent: !!content,
+      contentLength: content?.length
+    })
+    
     if (!documentData) {
       return c.json({ success: false, error: 'No document data provided' }, 400)
     }
@@ -506,26 +513,51 @@ async function parseDocxDocument(arrayBuffer: ArrayBuffer): Promise<any> {
     const parser = new xml2js.Parser()
     const xmlDoc = await parser.parseStringPromise(documentXml)
     
-    // Extract images and media
+    // Extract images and media with improved detection
     const mediaFiles = new Map()
-    const mediaFolder = zipContent.folder('word/media')
-    if (mediaFolder) {
-      await Promise.all(Object.keys(mediaFolder.files).map(async (filename) => {
-        if (mediaFolder.files[filename] && !mediaFolder.files[filename].dir) {
-          const imageData = await mediaFolder.files[filename].async('base64')
+    
+    // Check all files in the ZIP for images
+    const allFiles = Object.keys(zipContent.files)
+    console.log('All files in DOCX:', allFiles)
+    
+    // Look for images in common locations
+    const imageExtensions = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'tiff', 'webp']
+    const mediaFilePaths = allFiles.filter(path => {
+      const extension = path.split('.').pop()?.toLowerCase()
+      return extension && imageExtensions.includes(extension)
+    })
+    
+    console.log('Found potential image files:', mediaFilePaths)
+    
+    // Process found image files
+    for (const filePath of mediaFilePaths) {
+      const file = zipContent.files[filePath]
+      if (file && !file.dir) {
+        try {
+          const imageData = await file.async('base64')
+          const filename = filePath.split('/').pop() || filePath
           const extension = filename.split('.').pop()?.toLowerCase()
           const mimeType = extension === 'png' ? 'image/png' : 
                           extension === 'jpg' || extension === 'jpeg' ? 'image/jpeg' :
-                          extension === 'gif' ? 'image/gif' : 'image/png'
+                          extension === 'gif' ? 'image/gif' : 
+                          extension === 'bmp' ? 'image/bmp' :
+                          extension === 'tiff' ? 'image/tiff' :
+                          extension === 'webp' ? 'image/webp' : 'image/png'
           
           mediaFiles.set(filename, {
             data: `data:${mimeType};base64,${imageData}`,
             filename: filename,
-            mimeType: mimeType
+            mimeType: mimeType,
+            originalPath: filePath
           })
+          console.log(`Successfully extracted image: ${filename} from ${filePath}`)
+        } catch (error) {
+          console.error(`Error extracting image ${filePath}:`, error)
         }
-      }))
+      }
     }
+    
+    console.log(`Total images extracted: ${mediaFiles.size}`)
     
     // Parse relationships to map image references
     const relsXml = await zipContent.file('word/_rels/document.xml.rels')?.async('text')
@@ -533,13 +565,28 @@ async function parseDocxDocument(arrayBuffer: ArrayBuffer): Promise<any> {
     if (relsXml) {
       const relsDoc = await parser.parseStringPromise(relsXml)
       const rels = relsDoc?.Relationships?.Relationship || []
+      console.log(`Found ${rels.length} relationships in document`)
+      
       rels.forEach((rel: any) => {
-        if (rel.$.Type?.includes('image')) {
-          const target = rel.$.Target.replace('media/', '')
-          relationships.set(rel.$.Id, target)
+        const relType = rel.$.Type || ''
+        const relId = rel.$.Id || ''
+        const target = rel.$.Target || ''
+        
+        console.log(`Relationship: ${relId} -> ${target} (${relType})`)
+        
+        if (relType.includes('image') || relType.includes('Image')) {
+          // Handle different target path formats
+          let targetFilename = target
+          if (target.includes('/')) {
+            targetFilename = target.split('/').pop()
+          }
+          relationships.set(relId, targetFilename)
+          console.log(`Mapped image relationship: ${relId} -> ${targetFilename}`)
         }
       })
     }
+    
+    console.log(`Total image relationships mapped: ${relationships.size}`)
     
     // Extract document properties for metadata
     let docTitle = ''
@@ -893,6 +940,24 @@ async function generateDocxFromDocument(documentData: any, htmlContent: string):
               })
             }
             break
+            
+          case 'image':
+            // Add image placeholder - in full implementation, would embed actual image
+            documentContent += `
+    <w:p>
+      <w:pPr>
+        <w:jc w:val="center"/>
+        <w:spacing w:before="240" w:after="240"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:i/>
+          <w:color w:val="6C757D"/>
+        </w:rPr>
+        <w:t>[Image: ${escapeXml(element.content || element.alt || 'Document Image')}]</w:t>
+      </w:r>
+    </w:p>`
+            break
         }
       })
     }
@@ -1061,6 +1126,18 @@ async function generatePdfFromDocument(documentData: any, htmlContent: string): 
               yPosition -= 5
             }
             break
+            
+          case 'image':
+            // Add image placeholder - in full implementation, would embed actual image
+            page.drawText(`[Image: ${element.content || element.alt || 'Document Image'}]`, {
+              x: 50,
+              y: yPosition,
+              size: 11,
+              font: helveticaFont,
+              color: lightGrey
+            })
+            yPosition -= 40 // Extra space for image placeholder
+            break
         }
       })
     } else {
@@ -1095,25 +1172,6 @@ async function generatePdfFromDocument(documentData: any, htmlContent: string): 
         }
       })
     }
-    
-    sampleText.forEach((line) => {
-      if (line === '') {
-        yPosition -= 15
-      } else {
-        const isBullet = line.startsWith('•')
-        const textColor = isBullet ? optimizedTeal : darkGrey
-        const font = isBullet ? helveticaFont : helveticaFont
-        
-        page.drawText(line, {
-          x: isBullet ? 70 : 50,
-          y: yPosition,
-          size: 11,
-          font: font,
-          color: textColor
-        })
-        yPosition -= 18
-      }
-    })
     
     // Footer
     const footerY = 50
