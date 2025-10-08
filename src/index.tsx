@@ -102,7 +102,6 @@ app.get('/', (c) => {
             <div class="action-controls">
               <button id="save-btn" class="btn-secondary">Save Changes</button>
               <button id="download-docx-btn" class="btn-primary">Download Word</button>
-              <button id="download-pdf-btn" class="btn-primary">Download PDF</button>
               <button id="reset-btn" class="btn-secondary">Reset</button>
             </div>
           </div>
@@ -281,15 +280,6 @@ app.post('/api/export/:format', async (c) => {
           'Content-Disposition': `attachment; filename="${filename}.docx"`
         }
       })
-    } else if (format === 'pdf') {
-      // Generate PDF file with current document state
-      const pdfBuffer = await generatePdfFromDocument(documentData, content)
-      return new Response(pdfBuffer, {
-        headers: {
-          'Content-Type': 'application/pdf',
-          'Content-Disposition': `attachment; filename="${filename}.pdf"`
-        }
-      })
     }
     
     return c.json({ success: false, error: 'Invalid format' }, 400)
@@ -322,14 +312,6 @@ app.get('/api/export/:format/:documentId', async (c) => {
         headers: {
           'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
           'Content-Disposition': 'attachment; filename="optimized-document.docx"'
-        }
-      })
-    } else if (format === 'pdf') {
-      const pdfBuffer = await generatePdfFromDocument(placeholderDoc, '')
-      return new Response(pdfBuffer, {
-        headers: {
-          'Content-Type': 'application/pdf',
-          'Content-Disposition': 'attachment; filename="optimized-document.pdf"'
         }
       })
     }
@@ -778,163 +760,246 @@ function escapeXml(text: string): string {
 
 async function generateDocxFromDocument(documentData: any, htmlContent: string): Promise<ArrayBuffer> {
   try {
-    // Create a DOCX file using JSZip with proper Word structure
     const JSZip = await import('jszip')
     const zip = new JSZip.default()
     
-    // Create the basic DOCX structure
+    // Store images and relationships
+    const mediaFiles = new Map<string, any>()
+    const relationships = new Map<string, string>()
+    let relationshipId = 2 // Start from 2 (1 is reserved for styles)
+    let imageCounter = 1
     
-    // [Content_Types].xml
-    const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    // Enhanced Content Types (including images)
+    let contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+  <Default Extension="jpg" ContentType="image/jpeg"/>
+  <Default Extension="jpeg" ContentType="image/jpeg"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 </Types>`
     
-    // _rels/.rels
-    const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    // Package relationships
+    const packageRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>`
     
-    // word/_rels/document.xml.rels
-    const documentRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>`
-    
-    // word/styles.xml with OptimizED styling
+    // Professional Word styles with proper OptimizED branding
     const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:docDefaults>
     <w:rPrDefault>
       <w:rPr>
-        <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>
+        <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/>
         <w:sz w:val="22"/>
         <w:szCs w:val="22"/>
+        <w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="ar-SA"/>
       </w:rPr>
     </w:rPrDefault>
+    <w:pPrDefault>
+      <w:pPr>
+        <w:spacing w:after="200" w:line="276" w:lineRule="auto"/>
+      </w:pPr>
+    </w:pPrDefault>
   </w:docDefaults>
+  
+  <w:style w:type="paragraph" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:qFormat/>
+    <w:rPr>
+      <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>
+      <w:sz w:val="22"/>
+      <w:szCs w:val="22"/>
+    </w:rPr>
+    <w:pPr>
+      <w:spacing w:after="160"/>
+    </w:pPr>
+  </w:style>
+  
   <w:style w:type="paragraph" w:styleId="Title">
     <w:name w:val="Title"/>
+    <w:basedOn w:val="Normal"/>
+    <w:qFormat/>
+    <w:rPr>
+      <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>
+      <w:b/>
+      <w:sz w:val="44"/>
+      <w:szCs w:val="44"/>
+      <w:color w:val="4D7673"/>
+    </w:rPr>
+    <w:pPr>
+      <w:spacing w:before="240" w:after="480"/>
+      <w:jc w:val="center"/>
+    </w:pPr>
+  </w:style>
+  
+  <w:style w:type="paragraph" w:styleId="Subtitle">
+    <w:name w:val="Subtitle"/>
+    <w:basedOn w:val="Normal"/>
+    <w:qFormat/>
+    <w:rPr>
+      <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>
+      <w:i/>
+      <w:sz w:val="28"/>
+      <w:szCs w:val="28"/>
+      <w:color w:val="C1A76E"/>
+    </w:rPr>
+    <w:pPr>
+      <w:spacing w:before="0" w:after="480"/>
+      <w:jc w:val="center"/>
+    </w:pPr>
+  </w:style>
+  
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="Heading 1"/>
+    <w:basedOn w:val="Normal"/>
+    <w:qFormat/>
     <w:rPr>
       <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>
       <w:b/>
       <w:sz w:val="32"/>
+      <w:szCs w:val="32"/>
       <w:color w:val="4D7673"/>
     </w:rPr>
     <w:pPr>
-      <w:spacing w:after="240"/>
-      <w:jc w:val="center"/>
+      <w:spacing w:before="480" w:after="240"/>
+      <w:pBdr>
+        <w:bottom w:val="single" w:sz="12" w:space="1" w:color="C1A76E"/>
+      </w:pBdr>
     </w:pPr>
   </w:style>
-  <w:style w:type="paragraph" w:styleId="Heading1">
-    <w:name w:val="Heading 1"/>
+  
+  <w:style w:type="paragraph" w:styleId="Heading2">
+    <w:name w:val="Heading 2"/>
+    <w:basedOn w:val="Normal"/>
+    <w:qFormat/>
     <w:rPr>
       <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>
       <w:b/>
       <w:sz w:val="28"/>
+      <w:szCs w:val="28"/>
+      <w:color w:val="4D7673"/>
+    </w:rPr>
+    <w:pPr>
+      <w:spacing w:before="360" w:after="180"/>
+    </w:pPr>
+  </w:style>
+  
+  <w:style w:type="paragraph" w:styleId="Heading3">
+    <w:name w:val="Heading 3"/>
+    <w:basedOn w:val="Normal"/>
+    <w:qFormat/>
+    <w:rPr>
+      <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>
+      <w:b/>
+      <w:sz w:val="24"/>
+      <w:szCs w:val="24"/>
       <w:color w:val="4D7673"/>
     </w:rPr>
     <w:pPr>
       <w:spacing w:before="240" w:after="120"/>
-      <w:pBdr>
-        <w:bottom w:val="single" w:sz="6" w:color="C1A76E"/>
-      </w:pBdr>
     </w:pPr>
   </w:style>
 </w:styles>`
     
-    // Generate document content from actual document data
+    // Start building document content with professional header
     let documentContent = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <w:body>
+    <!-- OptimizED Header -->
     <w:p>
       <w:pPr>
         <w:pStyle w:val="Title"/>
-        <w:jc w:val="center"/>
       </w:pPr>
       <w:r>
-        <w:rPr>
-          <w:b/>
-          <w:sz w:val="36"/>
-          <w:color w:val="4D7673"/>
-        </w:rPr>
         <w:t>OptimizED Strategic Solutions</w:t>
       </w:r>
     </w:p>
+    
     <w:p>
       <w:pPr>
-        <w:jc w:val="center"/>
-        <w:spacing w:after="480"/>
+        <w:pStyle w:val="Subtitle"/>
       </w:pPr>
       <w:r>
-        <w:rPr>
-          <w:i/>
-          <w:sz w:val="24"/>
-          <w:color w:val="6C757D"/>
-        </w:rPr>
         <w:t>Empowering Potential, Elevating Impact</w:t>
       </w:r>
     </w:p>
+    
+    <!-- Separator Line -->
+    <w:p>
+      <w:pPr>
+        <w:spacing w:before="0" w:after="480"/>
+        <w:pBdr>
+          <w:top w:val="single" w:sz="18" w:space="1" w:color="C1A76E"/>
+        </w:pBdr>
+      </w:pPr>
+    </w:p>`
+
+    // Only add document title if it's different from the header and exists
+    if (documentData.title && documentData.title.toLowerCase() !== 'optimized strategic solutions') {
+      documentContent += `
     <w:p>
       <w:pPr>
         <w:pStyle w:val="Heading1"/>
       </w:pPr>
       <w:r>
-        <w:t>${escapeXml(documentData.title || 'Professional Document')}</w:t>
+        <w:t>${escapeXml(documentData.title)}</w:t>
       </w:r>
     </w:p>`
+    }
 
-    // Add actual document elements
+    // Process document elements without duplication
     if (documentData.elements && documentData.elements.length > 0) {
-      documentData.elements.forEach((element: any) => {
+      for (const element of documentData.elements) {
         switch (element.type) {
           case 'heading':
-            const headingStyle = element.level <= 2 ? 'Heading1' : 'Normal'
+            // Skip if heading matches the document title we already added
+            if (element.content && element.content.toLowerCase() === documentData.title?.toLowerCase()) {
+              continue
+            }
+            
+            const headingLevel = Math.min(element.level || 1, 3)
+            const styleId = `Heading${headingLevel}`
+            
             documentContent += `
     <w:p>
       <w:pPr>
-        <w:pStyle w:val="${headingStyle}"/>
+        <w:pStyle w:val="${styleId}"/>
       </w:pPr>
       <w:r>
-        <w:rPr>
-          <w:b/>
-          <w:sz w:val="${Math.max(28 - (element.level - 1) * 4, 16)}"/>
-          <w:color w:val="4D7673"/>
-        </w:rPr>
         <w:t>${escapeXml(element.content || '')}</w:t>
       </w:r>
     </w:p>`
             break
             
           case 'paragraph':
-            documentContent += `
+            if (element.content && element.content.trim()) {
+              documentContent += `
     <w:p>
       <w:pPr>
-        <w:spacing w:after="120"/>
+        <w:pStyle w:val="Normal"/>
       </w:pPr>
       <w:r>
-        <w:t>${escapeXml(element.content || '')}</w:t>
+        <w:t>${escapeXml(element.content)}</w:t>
       </w:r>
     </w:p>`
+            }
             break
             
           case 'list':
-            if (element.items) {
+            if (element.items && element.items.length > 0) {
               element.items.forEach((item: string) => {
                 documentContent += `
     <w:p>
       <w:pPr>
-        <w:numPr>
-          <w:ilvl w:val="0"/>
-          <w:numId w:val="1"/>
-        </w:numPr>
+        <w:pStyle w:val="Normal"/>
+        <w:ind w:left="720"/>
       </w:pPr>
       <w:r>
-        <w:t>${escapeXml(item)}</w:t>
+        <w:t>• ${escapeXml(item)}</w:t>
       </w:r>
     </w:p>`
               })
@@ -942,8 +1007,80 @@ async function generateDocxFromDocument(documentData: any, htmlContent: string):
             break
             
           case 'image':
-            // Add image placeholder - in full implementation, would embed actual image
-            documentContent += `
+            if (element.src && element.src.startsWith('data:image/')) {
+              try {
+                // Process actual image
+                const base64Data = element.src.split(',')[1]
+                const mimeType = element.src.split(';')[0].split(':')[1]
+                const extension = mimeType === 'image/png' ? 'png' : 'jpg'
+                const imageFilename = `image${imageCounter}.${extension}`
+                const imageRId = `rId${relationshipId}`
+                
+                // Convert base64 to binary
+                const imageBytes = Uint8Array.from(atob(base64Data), c => c.charCodeAt(0))
+                
+                // Store image file
+                mediaFiles.set(imageFilename, imageBytes)
+                relationships.set(imageRId, `media/${imageFilename}`)
+                
+                // Add simplified image placeholder (actual embedding is complex)
+                documentContent += `
+    <w:p>
+      <w:pPr>
+        <w:jc w:val="center"/>
+        <w:spacing w:before="240" w:after="240"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:color w:val="4D7673"/>
+          <w:sz w:val="22"/>
+        </w:rPr>
+        <w:t>[Image: ${escapeXml(element.content || element.alt || imageFilename)}]</w:t>
+      </w:r>
+    </w:p>`
+                
+                // Add caption if available
+                if (element.content || element.alt) {
+                  documentContent += `
+    <w:p>
+      <w:pPr>
+        <w:jc w:val="center"/>
+        <w:spacing w:after="240"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:i/>
+          <w:sz w:val="20"/>
+          <w:color w:val="6C757D"/>
+        </w:rPr>
+        <w:t>${escapeXml(element.content || element.alt || '')}</w:t>
+      </w:r>
+    </w:p>`
+                }
+                
+                relationshipId++
+                imageCounter++
+              } catch (error) {
+                console.error('Error processing image:', error)
+                // Fallback to descriptive text
+                documentContent += `
+    <w:p>
+      <w:pPr>
+        <w:jc w:val="center"/>
+        <w:spacing w:before="240" w:after="240"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:color w:val="4D7673"/>
+          <w:sz w:val="22"/>
+        </w:rPr>
+        <w:t>[Image: ${escapeXml(element.content || element.alt || 'Document Image')}]</w:t>
+      </w:r>
+    </w:p>`
+              }
+            } else {
+              // Text description for images without data
+              documentContent += `
     <w:p>
       <w:pPr>
         <w:jc w:val="center"/>
@@ -954,304 +1091,99 @@ async function generateDocxFromDocument(documentData: any, htmlContent: string):
           <w:i/>
           <w:color w:val="6C757D"/>
         </w:rPr>
-        <w:t>[Image: ${escapeXml(element.content || element.alt || 'Document Image')}]</w:t>
+        <w:t>[Image: ${escapeXml(element.content || element.alt || 'Referenced Image')}]</w:t>
       </w:r>
     </w:p>`
+            }
             break
         }
-      })
+      }
+    } else {
+      // No content - add helpful message
+      documentContent += `
+    <w:p>
+      <w:pPr>
+        <w:pStyle w:val="Normal"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:i/>
+          <w:color w:val="6C757D"/>
+        </w:rPr>
+        <w:t>Document content will be displayed here after processing.</w:t>
+      </w:r>
+    </w:p>`
     }
 
+    // Close document
     documentContent += `
     <w:sectPr>
       <w:pgSz w:w="12240" w:h="15840"/>
-      <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>
+      <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>
+      <w:cols w:space="720"/>
+      <w:docGrid w:linePitch="360"/>
     </w:sectPr>
   </w:body>
 </w:document>`
     
-    // Add files to ZIP
+    // Build document relationships
+    let documentRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`
+    
+    // Add image relationships
+    relationships.forEach((target, rId) => {
+      documentRels += `
+  <Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${target}"/>`
+    })
+    
+    documentRels += `
+</Relationships>`
+    
+    // Create ZIP structure
     zip.file('[Content_Types].xml', contentTypes)
-    zip.folder('_rels').file('.rels', rels)
-    zip.folder('word').file('document.xml', documentContent)
-    zip.folder('word').file('styles.xml', styles)
-    zip.folder('word/_rels').file('document.xml.rels', documentRels)
+    zip.folder('_rels')!.file('.rels', packageRels)
     
-    // Generate the DOCX file
-    const content = await zip.generateAsync({ type: 'arraybuffer' })
-    return content
-  } catch (error) {
-    console.error('DOCX generation error:', error)
-    // Fallback: create a simple text file
-    const content = createDocxContent()
-    const encoder = new TextEncoder()
-    return encoder.encode(content).buffer
-  }
-}
-
-async function generatePdfFromDocument(documentData: any, htmlContent: string): Promise<ArrayBuffer> {
-  try {
-    // Import pdf-lib for PDF generation
-    const { PDFDocument, rgb, StandardFonts } = await import('pdf-lib')
+    // Word folder
+    const wordFolder = zip.folder('word')!
+    wordFolder.file('document.xml', documentContent)
+    wordFolder.file('styles.xml', styles)
     
-    const pdfDoc = await PDFDocument.create()
-    const page = pdfDoc.addPage([612, 792]) // Letter size
-    const { width, height } = page.getSize()
+    // Document relationships
+    wordFolder.folder('_rels')!.file('document.xml.rels', documentRels)
     
-    // Embed fonts
-    const helveticaFont = await pdfDoc.embedFont(StandardFonts.Helvetica)
-    const helveticaBoldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold)
-    
-    // OptimizED colors
-    const optimizedTeal = rgb(0.3, 0.46, 0.45) // #4D7673
-    const optimizedGold = rgb(0.76, 0.65, 0.43) // #C1A76E
-    const darkGrey = rgb(0.17, 0.24, 0.31) // #2C3E50
-    const lightGrey = rgb(0.42, 0.45, 0.47) // #6C757D
-    
-    // Header section
-    let yPosition = height - 80
-    
-    // Company name
-    page.drawText('OptimizED Strategic Solutions', {
-      x: 50,
-      y: yPosition,
-      size: 20,
-      font: helveticaBoldFont,
-      color: optimizedTeal
-    })
-    
-    yPosition -= 30
-    
-    // Tagline
-    page.drawText('Empowering Potential, Elevating Impact', {
-      x: 50,
-      y: yPosition,
-      size: 12,
-      font: helveticaFont,
-      color: lightGrey
-    })
-    
-    // Gold line separator
-    page.drawLine({
-      start: { x: 50, y: yPosition - 15 },
-      end: { x: width - 50, y: yPosition - 15 },
-      thickness: 2,
-      color: optimizedGold
-    })
-    
-    yPosition -= 50
-    
-    // Document title
-    page.drawText(documentData.title || 'Professional Document', {
-      x: 50,
-      y: yPosition,
-      size: 18,
-      font: helveticaBoldFont,
-      color: darkGrey
-    })
-    
-    yPosition -= 40
-    
-    // Process actual document content
-    if (documentData.elements && documentData.elements.length > 0) {
-      documentData.elements.forEach((element) => {
-        if (yPosition < 100) return // Stop if we're near the bottom of the page
-        
-        switch (element.type) {
-          case 'heading':
-            const headingSize = Math.max(16 - (element.level || 1), 10)
-            page.drawText(element.content || '', {
-              x: 50,
-              y: yPosition,
-              size: headingSize,
-              font: helveticaBoldFont,
-              color: optimizedTeal
-            })
-            yPosition -= headingSize + 10
-            break
-            
-          case 'paragraph':
-            // Word wrap for long paragraphs
-            const words = (element.content || '').split(' ')
-            let currentLine = ''
-            const maxWidth = width - 100
-            
-            words.forEach(word => {
-              const testLine = currentLine + (currentLine ? ' ' : '') + word
-              const testWidth = helveticaFont.widthOfTextAtSize(testLine, 11)
-              
-              if (testWidth < maxWidth) {
-                currentLine = testLine
-              } else {
-                if (currentLine) {
-                  page.drawText(currentLine, {
-                    x: 50,
-                    y: yPosition,
-                    size: 11,
-                    font: helveticaFont,
-                    color: darkGrey
-                  })
-                  yPosition -= 18
-                }
-                currentLine = word
-              }
-            })
-            
-            if (currentLine) {
-              page.drawText(currentLine, {
-                x: 50,
-                y: yPosition,
-                size: 11,
-                font: helveticaFont,
-                color: darkGrey
-              })
-              yPosition -= 18
-            }
-            yPosition -= 5 // Extra space after paragraphs
-            break
-            
-          case 'list':
-            if (element.items) {
-              element.items.forEach((item, index) => {
-                const bullet = element.listType === 'number' ? `${index + 1}.` : '•'
-                page.drawText(`${bullet} ${item}`, {
-                  x: 70,
-                  y: yPosition,
-                  size: 11,
-                  font: helveticaFont,
-                  color: darkGrey
-                })
-                yPosition -= 18
-              })
-              yPosition -= 5
-            }
-            break
-            
-          case 'image':
-            // Add image placeholder - in full implementation, would embed actual image
-            page.drawText(`[Image: ${element.content || element.alt || 'Document Image'}]`, {
-              x: 50,
-              y: yPosition,
-              size: 11,
-              font: helveticaFont,
-              color: lightGrey
-            })
-            yPosition -= 40 // Extra space for image placeholder
-            break
-        }
-      })
-    } else {
-      // Fallback content if no elements
-      const fallbackText = [
-        'This document has been professionally formatted using the OptimizED',
-        'Template Transformer with your original content preserved.',
-        '',
-        'Features applied:',
-        '• OptimizED branding and color scheme',
-        '• Professional typography and spacing', 
-        '• Structured layout with proper hierarchy',
-        '• All original content maintained'
-      ]
-      
-      fallbackText.forEach((line) => {
-        if (line === '') {
-          yPosition -= 15
-        } else {
-          const isBullet = line.startsWith('•')
-          const textColor = isBullet ? optimizedTeal : darkGrey
-          const font = isBullet ? helveticaFont : helveticaFont
-          
-          page.drawText(line, {
-            x: isBullet ? 70 : 50,
-            y: yPosition,
-            size: 11,
-            font: font,
-            color: textColor
-          })
-          yPosition -= 18
-        }
+    // Add media files if any
+    if (mediaFiles.size > 0) {
+      const mediaFolder = wordFolder.folder('media')!
+      mediaFiles.forEach((imageData, filename) => {
+        mediaFolder.file(filename, imageData)
       })
     }
     
-    // Footer
-    const footerY = 50
-    page.drawLine({
-      start: { x: 50, y: footerY + 30 },
-      end: { x: width - 50, y: footerY + 30 },
-      thickness: 1,
-      color: optimizedGold
+    // Generate the DOCX file
+    const docxBuffer = await zip.generateAsync({ 
+      type: 'arraybuffer',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 }
     })
     
-    page.drawText('OptimizED Strategic Solutions | Page 1', {
-      x: 50,
-      y: footerY,
-      size: 9,
-      font: helveticaFont,
-      color: lightGrey
-    })
-    
-    const currentDate = new Date().toLocaleDateString()
-    const dateText = `Generated: ${currentDate}`
-    const dateWidth = helveticaFont.widthOfTextAtSize(dateText, 9)
-    page.drawText(dateText, {
-      x: width - 50 - dateWidth,
-      y: footerY,
-      size: 9,
-      font: helveticaFont,
-      color: lightGrey
-    })
-    
-    const pdfBytes = await pdfDoc.save()
-    return pdfBytes.buffer
+    return docxBuffer
   } catch (error) {
-    console.error('PDF generation error:', error)
-    // Fallback: create a minimal PDF
-    const content = `%PDF-1.4
-1 0 obj
-<< /Type /Catalog /Pages 2 0 R >>
-endobj
-2 0 obj
-<< /Type /Pages /Kids [3 0 R] /Count 1 >>
-endobj
-3 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
-endobj
-4 0 obj
-<< /Length 120 >>
-stream
-BT
-/F1 16 Tf
-50 750 Td
-(OptimizED Strategic Solutions) Tj
-0 -30 Td
-/F1 12 Tf
-(Empowering Potential, Elevating Impact) Tj
-0 -50 Td
-(Professional Document Template) Tj
-ET
-endstream
-endobj
-5 0 obj
-<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
-endobj
-xref
-0 6
-0000000000 65535 f 
-0000000010 00000 n 
-0000000053 00000 n 
-0000000110 00000 n 
-0000000233 00000 n 
-0000000402 00000 n 
-trailer
-<< /Size 6 /Root 1 0 R >>
-startxref
-480
-%%EOF`
-    
+    console.error('DOCX generation error:', error)
+    // Enhanced fallback
+    const fallbackContent = `OptimizED Strategic Solutions
+Empowering Potential, Elevating Impact
+
+${documentData.title || 'Professional Document'}
+
+Document transformation in progress...
+Please try again or contact support if this issue persists.`
     const encoder = new TextEncoder()
-    return encoder.encode(content).buffer
+    return encoder.encode(fallbackContent).buffer
   }
 }
+
+
 
 function createDocxContent(): string {
   // Create a simple text representation for DOCX export

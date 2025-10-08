@@ -30,12 +30,10 @@ class TemplateTransformer {
     // Editor buttons
     const saveBtn = document.getElementById('save-btn');
     const downloadDocxBtn = document.getElementById('download-docx-btn');
-    const downloadPdfBtn = document.getElementById('download-pdf-btn');
     const resetBtn = document.getElementById('reset-btn');
 
     if (saveBtn) saveBtn.addEventListener('click', this.saveDocument.bind(this));
     if (downloadDocxBtn) downloadDocxBtn.addEventListener('click', () => this.downloadDocument('docx'));
-    if (downloadPdfBtn) downloadPdfBtn.addEventListener('click', () => this.downloadDocument('pdf'));
     if (resetBtn) resetBtn.addEventListener('click', this.resetDocument.bind(this));
 
     // Format controls
